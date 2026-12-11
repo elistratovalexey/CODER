@@ -36,22 +36,26 @@ function App() {
       const shell = isWin ? 'cmd' : 'bash';
       const args = isWin ? ['/c', cmd] : ['-lc', cmd];
       
-      // В Tauri v2 обработчики вешаются на Command ДО spawn()
-      const command = Command.create(shell, args)
-        .on('stdout', (data: string) => {
-          term.writeln(data);
-        })
-        .on('stderr', (data: string) => {
-          term.writeln(`\x1b[31m${data}\x1b[0m`);
-        })
-        .on('close', (data: { code: number | null }) => {
-          term.write(`\x1b[2m[exit ${data.code}]\x1b[0m\r\n$ `);
-        });
+      const command = Command.create(shell, args);
       
-      const child = await command.spawn();
+      // stdout/stderr — это свойства-эмиттеры, НЕ события в .on()
+      command.stdout.on('data', (line: string) => {
+        term.writeln(line);
+      });
+      command.stderr.on('data', (line: string) => {
+        term.writeln(`\x1b[31m${line}\x1b[0m`);
+      });
       
-      // Ждём завершения процесса
-      await child.waitForExit();
+      // close и error — вот эти события существуют в .on()
+      command.on('close', (data: { code: number | null; signal: number | null }) => {
+        term.write(`\x1b[2m[exit ${data.code}]\x1b[0m\r\n$ `);
+      });
+      command.on('error', (error: string) => {
+        term.writeln(`\x1b[31mProcess error: ${error}\x1b[0m`);
+      });
+      
+      await command.spawn();
+      // Завершение обрабатывается через событие 'close' выше
     } catch (e: any) {
       term.writeln(`\x1b[31mError: ${e.message || e}\x1b[0m`);
     }
