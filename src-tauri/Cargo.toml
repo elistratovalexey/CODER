@@ -1,9 +1,9 @@
 [package]
 name = "universalcoder"
 <<<<<<< HEAD
-version = "0.1.10"
+version = "0.1.11"
 =======
-version = "0.1.10"
+version = "0.1.11"
 >>>>>>> c0371b62741059cc90359e69918724280497e3ca
 description = "Multisystem AI-assisted development tool"
 authors = ["elistratov"]
