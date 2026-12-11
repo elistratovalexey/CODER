@@ -100,6 +100,7 @@ jobs:
       # 🔑 Патчим версию ТОЛЬКО в памяти сборки — НЕ коммитим!
       - name: Patch version in config files (memory only)
         run: |
+        shell: bash
           V=${{ needs.prepare.outputs.new_version }}
           echo "Building UniversalCoder v$V"
           node -e "const p=require('./package.json');p.version='$V';require('fs').writeFileSync('package.json',JSON.stringify(p,null,2));"
