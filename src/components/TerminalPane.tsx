@@ -20,7 +20,7 @@ interface Props {
 
 export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwdChange }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
@@ -41,7 +41,7 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
     term.open(boxRef.current);
     requestAnimationFrame(() => fit.fit());
     term.writeln("\x1b[1;36m╭─ UniversalCoder Terminal ─╮\x1b[0m");
-    term.writeln("\x1b[2mПКМ — меню вставки · средняя кнопка — вставить · Enter — выполнить\x1b[0m");
+    term.writeln("\x1b[2mПКМ — меню вставки · Enter — выполнить · Shift+Enter — перенос строки\x1b[0m");
     termRef.current = term; fitRef.current = fit;
 
     const ro = new ResizeObserver(() => fit.fit());
@@ -84,7 +84,9 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
 
   const run = async (cmd: string) => {
     const t = termRef.current; if (!t || !cmd.trim()) return;
-    t.writeln(`\x1b[1;33m$ ${cmd}\x1b[0m`);
+    const lines = cmd.split("\n");
+    const preview = lines.length > 1 ? `${lines[0]} … (+${lines.length - 1} строк)` : cmd;
+    t.writeln(`\x1b[1;33m$ ${preview}\x1b[0m`);
     try {
       const id = await invoke<number>("run_command", { cmd, cwd: cwd || null });
       setActiveId(id);
@@ -116,10 +118,10 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
     try { await writeText(text); return true; } catch { return copyText(text); }
   };
 
-  const pasteLine = async () => {
+  const appendClip = async () => {
     const t = await readClip();
     if (!t) { onToast("warn", "Буфер обмена пуст"); return; }
-    setLine(l => l + t);
+    setLine(l => (l && !l.endsWith("\n") ? l + "\n" : l) + t);
     inputRef.current?.focus();
   };
 
@@ -161,9 +163,11 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
     const t = e.clipboardData.getData("text");
     if (!t) return;
     e.preventDefault();
-    setLine(l => l + t);
+    setLine(l => (l && !l.endsWith("\n") ? l + "\n" : l) + t);
     inputRef.current?.focus();
   };
+
+  const rows = Math.min(6, Math.max(1, line.split("\n").length));
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -185,29 +189,30 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
         className="flex-1 min-h-0 bg-[#0a0f1c] px-2 py-1"
         onContextMenu={openMenu}
         onPaste={onBoxPaste}
-        onAuxClick={e => { if (e.button === 1) { e.preventDefault(); void pasteLine(); } }}
+        onAuxClick={e => { if (e.button === 1) { e.preventDefault(); void appendClip(); } }}
       />
 
-      <div className="flex items-center gap-2 border-t border-[var(--line)] bg-[var(--surface)] px-3 py-2" onContextMenu={openMenu}>
-        <span className="font-mono text-[var(--green)] text-[13px]">$</span>
-        <input
+      <div className="flex items-start gap-2 border-t border-[var(--line)] bg-[var(--surface)] px-3 py-2" onContextMenu={openMenu}>
+        <span className="font-mono text-[var(--green)] text-[13px] leading-5">$</span>
+        <textarea
           ref={inputRef}
-          className="flex-1 bg-transparent font-mono text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
+          rows={rows}
+          className="term-input flex-1"
           value={line}
           onChange={e => setLine(e.target.value)}
           onKeyDown={e => {
-            if (e.key === "Enter") { void run(line); setLine(""); }
-            else if (e.key === "ArrowUp") { e.preventDefault(); const i = histIdx < 0 ? history.length - 1 : Math.max(0, histIdx - 1); if (history[i]) { setHistIdx(i); setLine(history[i]); } }
-            else if (e.key === "ArrowDown") { e.preventDefault(); if (histIdx >= 0) { const i = histIdx + 1; if (i >= history.length) { setHistIdx(-1); setLine(""); } else { setHistIdx(i); setLine(history[i]); } } }
+            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); void run(line); setLine(""); }
+            else if (e.ctrlKey && e.key === "ArrowUp") { e.preventDefault(); const i = histIdx < 0 ? history.length - 1 : Math.max(0, histIdx - 1); if (history[i]) { setHistIdx(i); setLine(history[i]); } }
+            else if (e.ctrlKey && e.key === "ArrowDown") { e.preventDefault(); if (histIdx >= 0) { const i = histIdx + 1; if (i >= history.length) { setHistIdx(-1); setLine(""); } else { setHistIdx(i); setLine(history[i]); } } }
           }}
-          placeholder="введите команду или ПКМ → вставить… (↑/↓ — история)"
+          placeholder="введите команду или вставьте скрипт (ПКМ → вставить)… Enter — выполнить, Shift+Enter — перенос, Ctrl+↑/↓ — история"
         />
-        <button className="mini-btn mini-btn-run" onClick={() => { void run(line); setLine(""); }}><CornerDownLeft size={11} /></button>
+        <button className="mini-btn mini-btn-run self-end" onClick={() => { void run(line); setLine(""); }}><CornerDownLeft size={11} /></button>
       </div>
 
       {menu && (
         <div className="ctx-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()}>
-          <button className="ctx-item" onClick={() => { setMenu(null); void pasteLine(); }}><ClipboardPaste size={12} /> Вставить в строку</button>
+          <button className="ctx-item" onClick={() => { setMenu(null); void appendClip(); }}><ClipboardPaste size={12} /> Вставить в строку</button>
           <button className="ctx-item ctx-run" onClick={() => { setMenu(null); void pasteRun(); }}><Play size={12} /> Вставить и выполнить</button>
           <button className="ctx-item" onClick={() => { setMenu(null); void copySel(); }}><Copy size={12} /> Копировать выделение</button>
           <div className="ctx-sep" />

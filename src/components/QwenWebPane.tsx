@@ -21,12 +21,11 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
       const r = el.getBoundingClientRect();
       return { x: r.x, y: r.y, w: r.width, h: r.height };
     };
-    const b = rect();
-    invoke("qwen_web_open", b).catch(e => onToast("error", `Не удалось открыть chat.qwen.ai: ${e}`));
     const sync = () => {
       const r = rect();
       if (r.w > 40 && r.h > 40) void invoke("qwen_web_bounds", r).catch(() => {});
     };
+    invoke("qwen_web_open", rect()).catch(e => onToast("error", `Не удалось открыть chat.qwen.ai: ${e}`));
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     const un = listen("win://sync", sync);
@@ -80,7 +79,7 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
           </button>
         </div>
         <div className="text-[10px] font-mono text-[var(--muted)] leading-relaxed">
-          1) «Войти в браузере» → вход через Google. 2) DevTools (F12) → Network → любой запрос к chat.qwen.ai → Request Headers → Cookie → скопировать значение. 3) Вставить сюда → «Перенести сессию». Проекты и чаты появятся в панели; выделенный код → «▶ В терминал».
+          1) «Войти в браузере» → вход через Google. 2) DevTools (F12) → Network → любой запрос к chat.qwen.ai → Request Headers → Cookie → скопировать значение. 3) Вставить сюда → «Перенести сессию». Выделенный код в чате → «▶ В терминал».
         </div>
       </div>
     </div>
