@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { Github, RefreshCw, ExternalLink, Bug, CheckCircle2, XCircle, Clock, Loader2, Search, ArrowUpDown, Play, X } from "lucide-react";
 import type { Settings } from "../lib/settings";
 import type { Run, Job, ToastFn } from "../lib/types";
-import { ghRuns, ghJobs, ghDispatch, relTime, fmtDur } from "../lib/api";
+import { ghRuns, ghJobs, ghDispatch, relTime, fmtDur, RateLimitError } from "../lib/api";
 import { invoke } from "@tauri-apps/api/core";
 
 interface Props {
@@ -45,23 +45,33 @@ export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
   const [selected, setSelected] = useState<Run | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobsLoading, setJobsLoading] = useState(false);
+  const [rateResetAt, setRateResetAt] = useState(0);
 
   useEffect(() => {
     try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch { /* ignore */ }
   }, [view]);
 
   const load = useCallback(async (): Promise<boolean> => {
+    if (rateResetAt && Date.now() < rateResetAt) {
+      setErr(`Лимит GitHub исчерпан. Сброс в ${new Date(rateResetAt).toLocaleTimeString("ru-RU")}. Добавьте GH-токен в настройках — лимит вырастет до 5000 запросов/час.`);
+      return false;
+    }
     setLoading(true);
     try {
       const r = await ghRuns(settings);
-      setRuns(r); setErr(null);
+      setRuns(r); setErr(null); setRateResetAt(0);
       setSynced(new Date().toLocaleTimeString("ru-RU"));
       return true;
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      if (e instanceof RateLimitError) {
+        setRateResetAt(e.resetAt);
+        setErr(`Лимит GitHub исчерпан (60 запросов/час без токена). Сброс в ${new Date(e.resetAt).toLocaleTimeString("ru-RU")}. Добавьте GH-токен в настройках.`);
+      } else {
+        setErr(e instanceof Error ? e.message : String(e));
+      }
       return false;
     } finally { setLoading(false); }
-  }, [settings]);
+  }, [settings, rateResetAt]);
 
   useEffect(() => {
     void load();
@@ -79,6 +89,10 @@ export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
   }, [selected, settings]);
 
   const manualRefresh = () => {
+    if (rateResetAt && Date.now() < rateResetAt) {
+      onToast("warn", `Лимит GitHub сбросится в ${new Date(rateResetAt).toLocaleTimeString("ru-RU")}; добавьте GH-токен`);
+      return;
+    }
     void load().then(ok => onToast(ok ? "success" : "error", ok ? "Список сборок обновлён" : "GitHub недоступен — проверьте сеть или токен"));
   };
 

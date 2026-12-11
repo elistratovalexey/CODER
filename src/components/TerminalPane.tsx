@@ -38,7 +38,6 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
     requestAnimationFrame(() => fit.fit());
     term.writeln("\x1b[1;36m╭─ UniversalCoder Terminal ─╮\x1b[0m");
     term.writeln("\x1b[2mВведите команду ниже или нажмите ▶ в чате\x1b[0m");
-    term.write("\x1b[1;32m$\x1b[0m ");
     termRef.current = term; fitRef.current = fit;
 
     const ro = new ResizeObserver(() => fit.fit());
@@ -52,7 +51,6 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
       const t = termRef.current; if (!t) return;
       const c = e.payload.code;
       t.writeln(c === 0 ? `\x1b[32m[exit 0]\x1b[0m` : `\x1b[31m[exit ${c ?? "?"}]\x1b[0m`);
-      t.write("\x1b[1;32m$\x1b[0m ");
       setActiveId(a => (a === e.payload.id ? null : a));
     });
 

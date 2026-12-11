@@ -18,6 +18,7 @@ export default function App() {
   const [pendingCmd, setPendingCmd] = useState<{ cmd: string; nonce: number } | null>(null);
   const [externalPrompt, setExternalPrompt] = useState<{ text: string; nonce: number } | null>(null);
   const [version, setVersion] = useState("0.1.0");
+  const [versionReady, setVersionReady] = useState(false);
   const [update, setUpdate] = useState<Release | null>(null);
   const [checking, setChecking] = useState(false);
   const [drawer, setDrawer] = useState(false);
@@ -33,7 +34,7 @@ export default function App() {
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), action ? 7000 : 4200);
   };
 
-  useEffect(() => { invoke<string>("app_version").then(setVersion).catch(() => {}); }, []);
+  useEffect(() => { invoke<string>("app_version").then(v => { setVersion(v); setVersionReady(true); }).catch(() => setVersionReady(true)); }, []);
 
   const checkUpdate = async (silent: boolean) => {
     setChecking(true);
@@ -47,7 +48,8 @@ export default function App() {
       if (!silent) toast("error", "Не удалось проверить обновления");
     } finally { setChecking(false); }
   };
-  useEffect(() => { void checkUpdate(true); /* eslint-disable-next-line */ }, []);
+  useEffect(() => { if (versionReady) void checkUpdate(true); /* eslint-disable-next-line */ }, [versionReady]);
+  useEffect(() => { if (update && cmpVersion(update.tag_name, version) <= 0) setUpdate(null); }, [version, update]);
 
   useEffect(() => {
     const move = (e: PointerEvent) => {
