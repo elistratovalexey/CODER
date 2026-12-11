@@ -2,9 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal } from 'xterm';
 import { FitAddon } from 'xterm-addon-fit';
 import { Command } from '@tauri-apps/plugin-shell';
-import { check } from '@tauri-apps/plugin-updater';
 import 'xterm/css/xterm.css';
-import { Send, Play, Github, Terminal as TerminalIcon, RefreshCw, Download } from 'lucide-react';
+import { Send, Play, Github, Terminal as TerminalIcon, RefreshCw } from 'lucide-react';
 
 function App() {
   const termRef = useRef<HTMLDivElement>(null);
@@ -13,8 +12,7 @@ function App() {
     { role: 'assistant', content: 'Привет! Я UniversalCoder AI. Напиши команду или попроси код — кнопка ▶ отправит её в терминал.' }
   ]);
   const [input, setInput] = useState('');
-  const [updateStatus, setUpdateStatus] = useState<'idle'|'checking'|'available'|'downloading'|'installed'|'error'>('idle');
-  const [currentVersion, setCurrentVersion] = useState('0.1.0');
+  const [currentVersion] = useState('0.1.0');
 
   useEffect(() => {
     if (!termRef.current) return;
@@ -26,73 +24,35 @@ function App() {
     term.write('\x1b[1;32mUniversalCoder Terminal\x1b[0m\r\n');
     termInstance.current = term;
     window.addEventListener('resize', () => fit.fit());
-    
-    // Получаем текущую версию
-    try {
-      const version = (window as any).__TAURI_INTERNALS__.metadata?.version || '0.1.0';
-      setCurrentVersion(version);
-    } catch (e) {
-      console.log('Version check failed:', e);
-    }
   }, []);
-
-  const checkForUpdates = async () => {
-    setUpdateStatus('checking');
-    try {
-      const update = await check();
-      if (update) {
-        setUpdateStatus('available');
-        const userConfirmed = confirm(`Доступно обновление ${update.version}. Установить?`);
-        if (userConfirmed) {
-          setUpdateStatus('downloading');
-          let downloaded = 0;
-          let contentLength = 0;
-          
-          await update.downloadAndInstall((event) => {
-            switch (event.event) {
-              case 'Started':
-                contentLength = event.data.contentLength || 0;
-                break;
-              case 'Progress':
-                downloaded += event.data.chunkLength;
-                console.log(`Downloaded ${downloaded} from ${contentLength}`);
-                break;
-              case 'Finished':
-                console.log('Download finished');
-                break;
-            }
-          });
-          
-          setUpdateStatus('installed');
-          alert('Обновление установлено! Приложение будет перезапущено.');
-          window.location.reload();
-        } else {
-          setUpdateStatus('idle');
-        }
-      } else {
-        alert('У вас установлена последняя версия!');
-        setUpdateStatus('idle');
-      }
-    } catch (error) {
-      console.error('Update check failed:', error);
-      setUpdateStatus('error');
-      alert('Ошибка проверки обновлений. Проверьте подключение к интернету.');
-    }
-  };
 
   const runInTerminal = async (cmd: string) => {
     const term = termInstance.current;
     if (!term) return;
     term.write(`\x1b[1;33m$ ${cmd}\x1b[0m\r\n`);
+    
     try {
-      const shell = navigator.platform.toLowerCase().includes('win') ? 'cmd' : 'bash';
-      const args  = navigator.platform.toLowerCase().includes('win') ? ['/c', cmd] : ['-lc', cmd];
-      const child = await Command.create(shell, args, { encoding: 'utf-8' }).spawn();
-      child.stdout.on('data', (line) => term.writeln(line));
-      child.stderr.on('data', (line) => term.writeln(`\x1b[31m${line}\x1b[0m`));
-      child.on('close', (ev) => term.write(`\x1b[2m[exit ${ev.code}]\x1b[0m\r\n$ `));
+      const isWin = navigator.platform.toLowerCase().includes('win');
+      const shell = isWin ? 'cmd' : 'bash';
+      const args = isWin ? ['/c', cmd] : ['-lc', cmd];
+      
+      const command = Command.create(shell, args);
+      const child = await command.spawn();
+      
+      // Явно типизируем callback'и для TypeScript
+      child.stdout.on('data', (line: string) => {
+        term.writeln(line);
+      });
+      
+      child.stderr.on('data', (line: string) => {
+        term.writeln(`\x1b[31m${line}\x1b[0m`);
+      });
+      
+      child.on('close', (data: { code: number | null }) => {
+        term.write(`\x1b[2m[exit ${data.code}]\x1b[0m\r\n$ `);
+      });
     } catch (e: any) {
-      term.writeln(`\x1b[31mError: ${e}\x1b[0m`);
+      term.writeln(`\x1b[31mError: ${e.message || e}\x1b[0m`);
     }
   };
 
@@ -104,7 +64,8 @@ function App() {
   const handleSend = () => {
     if (!input.trim()) return;
     setChatMessages(prev => [...prev, { role: 'user', content: input }]);
-    const q = input; setInput('');
+    const q = input;
+    setInput('');
     setTimeout(() => {
       setChatMessages(prev => [...prev, {
         role: 'assistant',
@@ -113,32 +74,13 @@ function App() {
     }, 400);
   };
 
-  const getUpdateButtonIcon = () => {
-    switch (updateStatus) {
-      case 'checking': return <RefreshCw size={16} className="animate-spin"/>;
-      case 'downloading': return <Download size={16} className="animate-pulse"/>;
-      case 'installed': return <RefreshCw size={16} className="text-green-400"/>;
-      case 'error': return <RefreshCw size={16} className="text-red-400"/>;
-      default: return <RefreshCw size={16}/>;
-    }
-  };
-
   return (
     <div className="flex h-screen w-screen bg-gray-900 text-white overflow-hidden">
       <div className="w-1/2 flex flex-col border-r border-gray-700">
         <div className="p-3 bg-gray-800 font-bold border-b border-gray-700 flex justify-between items-center">
           <span>🤖 UniversalCoder AI</span>
-          <button 
-            onClick={checkForUpdates}
-            disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
-            className={`flex items-center gap-2 px-3 py-1 rounded text-xs transition ${
-              updateStatus === 'checking' || updateStatus === 'downloading' 
-                ? 'bg-gray-600 cursor-not-allowed' 
-                : 'bg-blue-600 hover:bg-blue-700'
-            }`}
-            title="Проверить обновления"
-          >
-            {getUpdateButtonIcon()}
+          <button className="flex items-center gap-2 px-3 py-1 rounded text-xs bg-blue-600 hover:bg-blue-700">
+            <RefreshCw size={16}/>
             <span>v{currentVersion}</span>
           </button>
         </div>
