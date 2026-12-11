@@ -1,7 +1,11 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "UniversalCoder",
+<<<<<<< HEAD
   "version": "0.1.0",
+=======
+  "version": "",
+>>>>>>> c0371b62741059cc90359e69918724280497e3ca
   "identifier": "com.elistratov.universalcoder",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -25,7 +29,10 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["deb", "nsis"],
+    "targets": [
+      "deb",
+      "nsis"
+    ],
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -35,7 +42,11 @@
     ],
     "linux": {
       "deb": {
-        "depends": ["curl", "wget", "libwebkit2gtk-4.1-0"]
+        "depends": [
+          "curl",
+          "wget",
+          "libwebkit2gtk-4.1-0"
+        ]
       }
     },
     "updater": {
