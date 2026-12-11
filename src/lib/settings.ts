@@ -5,7 +5,7 @@ export interface Settings {
 export const DEFAULTS: Settings = {
   apiKey: "",
   baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-  model: "qwen-plus",
+  model: "qwen3.8-flash",
   repo: "elistratovalexey/CODER",
   ghToken: "",
   pollSec: 60,

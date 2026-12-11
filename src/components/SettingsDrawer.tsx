@@ -27,17 +27,20 @@ export default function SettingsDrawer({ open, settings, onChange, onClose, onSa
           <label className="block space-y-1">
             <span className="lbl">Эндпоинт Qwen</span>
             <select className="field" value={settings.baseUrl} onChange={e => onChange({ baseUrl: e.target.value })}>
-              <option value="https://dashscope-intl.aliyuncs.com/compatible-mode/v1">International</option>
-              <option value="https://dashscope.aliyuncs.com/compatible-mode/v1">China</option>
+              <option value="https://dashscope-intl.aliyuncs.com/compatible-mode/v1">International (Singapore)</option>
+              <option value="https://dashscope.aliyuncs.com/compatible-mode/v1">China (Beijing)</option>
             </select>
           </label>
           <label className="block space-y-1">
             <span className="lbl">Модель</span>
             <select className="field" value={settings.model} onChange={e => onChange({ model: e.target.value })}>
-              <option value="qwen-plus">qwen-plus</option>
-              <option value="qwen-max">qwen-max</option>
-              <option value="qwen-turbo">qwen-turbo</option>
-              <option value="qwen-coder-plus">qwen-coder-plus</option>
+              <option value="qwen3.8-flash">qwen3.8-flash — бесплатная квота</option>
+              <option value="qwen3.7-plus">qwen3.7-plus — бесплатная квота</option>
+              <option value="qwen4-max">qwen4-max — флагман, квота</option>
+              <option value="qwen-plus">qwen-plus — платно, центы</option>
+              <option value="qwen-max">qwen-max — платно</option>
+              <option value="qwen-turbo">qwen-turbo — платно, дёшево</option>
+              <option value="qwen-coder-plus">qwen-coder-plus — платно</option>
             </select>
           </label>
           <label className="block space-y-1">
