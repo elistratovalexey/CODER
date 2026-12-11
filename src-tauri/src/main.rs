@@ -152,7 +152,7 @@ mod qwen {
                     ));
                     let c = WebView::builder().user_content_manager(&ucm).build();
                     c.set_widget_name(CHAT_NAME);
-                    if let Some(s) = c.settings() {
+                    if let Some(s) = WebViewExt::settings(&c) {
                         s.set_user_agent(Some(super::UA));
                         s.set_enable_developer_extras(true);
                     }
