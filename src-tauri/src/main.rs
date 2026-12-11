@@ -1,17 +1,19 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
-use tauri::{Emitter, Manager, PhysicalPosition, PhysicalSize, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri::{Emitter, Manager, State, WindowEvent};
 
 struct Procs(Mutex<HashMap<u32, std::process::Child>>);
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
 const UA: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const BRIDGE_PORT: u16 = 46321;
 
+#[cfg(target_os = "linux")]
 const BRIDGE: &str = r#"
 (function () {
   if (window.__ucBridge) return;
@@ -19,8 +21,8 @@ const BRIDGE: &str = r#"
   const send = (text) => {
     if (!text || !text.trim()) return;
     try {
-      window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "qwenweb://code", payload: text });
-    } catch (e) { /* ipc unavailable */ }
+      fetch("http://127.0.0.1:46321/uc-code", { method: "POST", body: text }).catch(() => {});
+    } catch (e) { /* ignore */ }
   };
   const btn = document.createElement("button");
   btn.textContent = "\u25B6 \u0412 \u0442\u0435\u0440\u043C\u0438\u043D\u0430\u043B";
@@ -54,83 +56,290 @@ const BRIDGE: &str = r#"
 })();
 "#;
 
-fn place_overlay(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
-    let main = app.get_webview_window("main").ok_or("main window not found")?;
-    let ov = app.get_webview_window("qwenweb").ok_or("overlay not open")?;
-    let scale = main.scale_factor().map_err(|e| e.to_string())?;
-    let ip = main.inner_position().map_err(|e| e.to_string())?;
-    ov.set_position(PhysicalPosition::new(ip.x as f64 + x * scale, ip.y as f64 + y * scale))
-        .map_err(|e| e.to_string())?;
-    ov.set_size(PhysicalSize::new((w * scale).max(1.0), (h * scale).max(1.0)))
-        .map_err(|e| e.to_string())?;
-    Ok(())
-}
+#[cfg(not(target_os = "linux"))]
+const BRIDGE: &str = r#"
+(function () {
+  if (window.__ucBridge) return;
+  window.__ucBridge = true;
+  const send = (text) => {
+    if (!text || !text.trim()) return;
+    try {
+      window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "qwenweb://code", payload: text });
+    } catch (e) { /* ignore */ }
+  };
+  const btn = document.createElement("button");
+  btn.textContent = "\u25B6 \u0412 \u0442\u0435\u0440\u043C\u0438\u043D\u0430\u043B";
+  btn.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:2147483647;display:none;padding:8px 14px;border-radius:10px;border:1px solid #3ddc84;background:#0b1020;color:#3ddc84;font:600 12px monospace;cursor:pointer";
+  btn.onclick = () => send(window.getSelection().toString());
+  document.addEventListener("selectionchange", () => {
+    const t = window.getSelection().toString();
+    btn.style.display = t && t.trim() ? "block" : "none";
+  });
+  document.documentElement.appendChild(btn);
+})();
+"#;
 
 #[tauri::command]
 fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/* ================= Linux: нативный WebKitWebView внутри панели ================= */
+#[cfg(target_os = "linux")]
+mod qwen {
+    use tauri::Manager;
+    use webkit2gtk::gtk::prelude::*;
+    use webkit2gtk::prelude::*;
+    use webkit2gtk::{
+        CookieManagerExt, SettingsExt, UserContentInjectedFrames, UserContentManager,
+        UserScript, UserScriptInjectionTime, WebContextExt, WebView, WebViewBuilder, WidgetExt,
+    };
+
+    const MAIN_NAME: &str = "uc-main";
+    const CHAT_NAME: &str = "uc-qwen";
+
+    fn ensure_layout(main_wv: &WebView) -> Option<webkit2gtk::gtk::Fixed> {
+        main_wv.set_widget_name(MAIN_NAME);
+        let parent = main_wv.parent()?;
+        if parent.is::<webkit2gtk::gtk::Fixed>() {
+            return parent.downcast::<webkit2gtk::gtk::Fixed>().ok();
+        }
+        let fixed = webkit2gtk::gtk::Fixed::new();
+        let w = main_wv.allocated_width().max(1);
+        let h = main_wv.allocated_height().max(1);
+        main_wv.set_size_request(w, h);
+        parent.container_remove(main_wv);
+        fixed.put(main_wv, 0, 0);
+        parent.container_add(&fixed);
+        fixed.show();
+        main_wv.show();
+        Some(fixed)
+    }
+
+    fn find_chat(fixed: &webkit2gtk::gtk::Fixed) -> Option<WebView> {
+        fixed
+            .children()
+            .into_iter()
+            .find(|w| w.widget_name().as_str() == CHAT_NAME)
+            .and_then(|w| w.downcast::<WebView>().ok())
+    }
+
+    fn place(fixed: &webkit2gtk::gtk::Fixed, chat: &WebView, x: f64, y: f64, w: f64, h: f64) {
+        fixed.move_(chat, x.max(0.0) as i32, y.max(0.0) as i32);
+        chat.set_size_request(w.max(1.0) as i32, h.max(1.0) as i32);
+    }
+
+    pub fn open(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+        let wv = app.get_webview("main").ok_or("main webview not found")?;
+        wv.with_webview(move |p| {
+            let main_wv = p.inner();
+            let Some(fixed) = ensure_layout(&main_wv) else { return };
+            let chat = match find_chat(&fixed) {
+                Some(c) => c,
+                None => {
+                    let ucm = UserContentManager::new();
+                    ucm.add_script(&UserScript::new(
+                        super::BRIDGE,
+                        UserContentInjectedFrames::AllFrames,
+                        UserScriptInjectionTime::Start,
+                        &[],
+                        &[],
+                    ));
+                    let c = WebViewBuilder::new().user_content_manager(&ucm).build();
+                    c.set_widget_name(CHAT_NAME);
+                    if let Some(s) = c.settings() {
+                        s.set_user_agent(Some(super::UA));
+                        s.set_enable_developer_extras(true);
+                    }
+                    c.load_uri("https://chat.qwen.ai/");
+                    fixed.put(&c, 0, 0);
+                    c.show();
+                    c
+                }
+            };
+            place(&fixed, &chat, x, y, w, h);
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn bounds(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+        let wv = app.get_webview("main").ok_or("main webview not found")?;
+        wv.with_webview(move |p| {
+            let main_wv = p.inner();
+            if let Some(fixed) = ensure_layout(&main_wv) {
+                if let Some(chat) = find_chat(&fixed) {
+                    place(&fixed, &chat, x, y, w, h);
+                }
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn resize_main(app: &tauri::AppHandle, w: i32, h: i32) {
+        if let Some(wv) = app.get_webview("main") {
+            let _ = wv.with_webview(move |p| {
+                let main_wv = p.inner();
+                main_wv.set_size_request(w.max(1), h.max(1));
+            });
+        }
+    }
+
+    pub fn close(app: &tauri::AppHandle) -> Result<(), String> {
+        let wv = app.get_webview("main").ok_or("main webview not found")?;
+        wv.with_webview(move |p| {
+            let main_wv = p.inner();
+            if let Some(fixed) = ensure_layout(&main_wv) {
+                if let Some(chat) = find_chat(&fixed) {
+                    fixed.container_remove(&chat);
+                }
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn reload(app: &tauri::AppHandle) -> Result<(), String> {
+        let wv = app.get_webview("main").ok_or("main webview not found")?;
+        wv.with_webview(move |p| {
+            let main_wv = p.inner();
+            if let Some(fixed) = ensure_layout(&main_wv) {
+                if let Some(chat) = find_chat(&fixed) {
+                    chat.reload();
+                }
+            }
+        })
+        .map_err(|e| e.to_string())
+    }
+
+    pub fn cookies(app: &tauri::AppHandle, header: String) -> Result<usize, String> {
+        let pairs: Vec<(String, String)> = header
+            .split(';')
+            .filter_map(|q| q.split_once('='))
+            .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+            .filter(|(k, _)| !k.is_empty())
+            .collect();
+        if pairs.is_empty() {
+            return Err("Пустой заголовок Cookie".into());
+        }
+        let count = pairs.len();
+        let wv = app.get_webview("main").ok_or("main webview not found")?;
+        wv.with_webview(move |p| {
+            let main_wv = p.inner();
+            let Some(fixed) = ensure_layout(&main_wv) else { return };
+            let Some(chat) = find_chat(&fixed) else { return };
+            if let Some(ctx) = chat.web_context() {
+                if let Some(cm) = ctx.cookie_manager() {
+                    for (name, value) in &pairs {
+                        for domain in [".qwen.ai", "chat.qwen.ai"] {
+                            let mut cookie = soup::Cookie::new(domain, name, value, "/", -1);
+                            cookie.set_secure(true);
+                            cookie.set_http_only(true);
+                            cm.add_cookie(&mut cookie, None::<&webkit2gtk::gio::Cancellable>, |_| {});
+                        }
+                    }
+                }
+            }
+            chat.reload();
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[tauri::command]
 fn qwen_web_open(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
-    if app.get_webview_window("qwenweb").is_none() {
-        let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
-        WebviewWindowBuilder::new(&app, "qwenweb", WebviewUrl::External(url))
-            .decorations(false)
-            .skip_taskbar(true)
-            .always_on_top(true)
-            .visible(false)
-            .user_agent(UA)
-            .initialization_script(BRIDGE)
-            .build()
-            .map_err(|e| e.to_string())?;
-    }
-    place_overlay(&app, x, y, w, h)?;
-    if let Some(ov) = app.get_webview_window("qwenweb") {
-        ov.show().map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    qwen::open(&app, x, y, w, h)
 }
-
+#[cfg(target_os = "linux")]
 #[tauri::command]
 fn qwen_web_bounds(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
-    if app.get_webview_window("qwenweb").is_some() {
-        place_overlay(&app, x, y, w, h)?;
-    }
-    Ok(())
+    qwen::bounds(&app, x, y, w, h)
 }
-
+#[cfg(target_os = "linux")]
 #[tauri::command]
 fn qwen_web_reload(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(ov) = app.get_webview_window("qwenweb") {
-        ov.eval("location.reload()").map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    qwen::reload(&app)
 }
-
+#[cfg(target_os = "linux")]
 #[tauri::command]
 fn qwen_web_close(app: tauri::AppHandle) -> Result<(), String> {
-    if let Some(ov) = app.get_webview_window("qwenweb") {
-        let _ = ov.close();
-    }
-    Ok(())
+    qwen::close(&app)
 }
-
+#[cfg(target_os = "linux")]
 #[tauri::command]
 fn qwen_web_cookies(app: tauri::AppHandle, header: String) -> Result<usize, String> {
-    let wv = app.get_webview("qwenweb").ok_or("Сначала откройте режим «Проекты»")?;
-    let pairs: Vec<(String, String)> = header
-        .split(';')
-        .filter_map(|p| p.split_once('='))
-        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
-        .filter(|(k, _)| !k.is_empty())
-        .collect();
-    if pairs.is_empty() {
-        return Err("Пустой заголовок Cookie".into());
+    qwen::cookies(&app, header)
+}
+
+/* ============ Не-Linux: прежнее overlay-окно ============ */
+#[cfg(not(target_os = "linux"))]
+mod qwenwin {
+    use tauri::{Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+
+    fn place(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+        let main = app.get_webview_window("main").ok_or("main window not found")?;
+        let ov = app.get_webview_window("qwenweb").ok_or("overlay not open")?;
+        let scale = main.scale_factor().map_err(|e| e.to_string())?;
+        let ip = main.inner_position().map_err(|e| e.to_string())?;
+        ov.set_position(PhysicalPosition::new(ip.x as f64 + x * scale, ip.y as f64 + y * scale))
+            .map_err(|e| e.to_string())?;
+        ov.set_size(PhysicalSize::new((w * scale).max(1.0), (h * scale).max(1.0)))
+            .map_err(|e| e.to_string())?;
+        Ok(())
     }
 
-    #[cfg(target_os = "linux")]
-    {
+    pub fn open(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+        if app.get_webview_window("qwenweb").is_none() {
+            let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
+            WebviewWindowBuilder::new(app, "qwenweb", WebviewUrl::External(url))
+                .decorations(false)
+                .skip_taskbar(true)
+                .always_on_top(true)
+                .visible(false)
+                .user_agent(super::UA)
+                .initialization_script(super::BRIDGE)
+                .build()
+                .map_err(|e| e.to_string())?;
+        }
+        place(app, x, y, w, h)?;
+        if let Some(ov) = app.get_webview_window("qwenweb") {
+            ov.show().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn bounds(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+        if app.get_webview_window("qwenweb").is_some() {
+            place(app, x, y, w, h)?;
+        }
+        Ok(())
+    }
+
+    pub fn reload(app: &tauri::AppHandle) -> Result<(), String> {
+        if let Some(ov) = app.get_webview_window("qwenweb") {
+            ov.eval("location.reload()").map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn close(app: &tauri::AppHandle) -> Result<(), String> {
+        if let Some(ov) = app.get_webview_window("qwenweb") {
+            let _ = ov.close();
+        }
+        Ok(())
+    }
+
+    pub fn cookies(app: &tauri::AppHandle, header: String) -> Result<usize, String> {
+        let wv = app.get_webview("qwenweb").ok_or("Сначала откройте режим «Проекты»")?;
+        let pairs: Vec<(String, String)> = header
+            .split(';')
+            .filter_map(|q| q.split_once('='))
+            .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+            .filter(|(k, _)| !k.is_empty())
+            .collect();
+        if pairs.is_empty() {
+            return Err("Пустой заголовок Cookie".into());
+        }
         let count = pairs.len();
         wv.with_webview(move |platform| {
             use webkit2gtk::{CookieManagerExt, WebContextExt, WebViewExt};
@@ -150,16 +359,37 @@ fn qwen_web_cookies(app: tauri::AppHandle, header: String) -> Result<usize, Stri
         })
         .map_err(|e| e.to_string())?;
         let _ = wv.eval("location.reload()");
-        return Ok(count);
-    }
-
-    #[cfg(not(target_os = "linux"))]
-    {
-        let _ = pairs;
-        Err("Импорт сессии доступен на Ubuntu. На Windows используйте API-чат или браузер.".into())
+        Ok(count)
     }
 }
 
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn qwen_web_open(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    qwenwin::open(&app, x, y, w, h)
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn qwen_web_bounds(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    qwenwin::bounds(&app, x, y, w, h)
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn qwen_web_reload(app: tauri::AppHandle) -> Result<(), String> {
+    qwenwin::reload(&app)
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn qwen_web_close(app: tauri::AppHandle) -> Result<(), String> {
+    qwenwin::close(&app)
+}
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn qwen_web_cookies(app: tauri::AppHandle, header: String) -> Result<usize, String> {
+    qwenwin::cookies(&app, header)
+}
+
+/* ================= Терминал и прочее ================= */
 #[tauri::command]
 fn run_command(
     app: tauri::AppHandle,
@@ -272,6 +502,72 @@ fn open_external(url: String) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(target_os = "linux")]
+fn start_bridge_server(app: tauri::AppHandle) {
+    std::thread::spawn(move || {
+        let listener = match std::net::TcpListener::bind(("127.0.0.1", BRIDGE_PORT)) {
+            Ok(l) => l,
+            Err(_) => return,
+        };
+        for stream in listener.incoming() {
+            let Ok(mut s) = stream else { continue };
+            let app2 = app.clone();
+            std::thread::spawn(move || {
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let mut header_end = None;
+                loop {
+                    match s.read(&mut tmp) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            buf.extend_from_slice(&tmp[..n]);
+                            if let Some(pos) = find_header_end(&buf) {
+                                header_end = Some(pos);
+                                break;
+                            }
+                            if buf.len() > 65536 { break; }
+                        }
+                        Err(_) => return,
+                    }
+                }
+                let Some(pos) = header_end else { return };
+                let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                let mut body = buf[pos..].to_vec();
+                let len = head
+                    .lines()
+                    .find_map(|l| l.to_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                    .unwrap_or(0);
+                while body.len() < len {
+                    match s.read(&mut tmp) {
+                        Ok(0) => break,
+                        Ok(n) => body.extend_from_slice(&tmp[..n]),
+                        Err(_) => break,
+                    }
+                }
+                let cors = "HTTP/1.1 200 OK\r\nAccess-Control-Allow-Origin: *\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok";
+                let _ = s.write_all(cors.as_bytes());
+                if head.starts_with("OPTIONS") {
+                    return;
+                }
+                if head.starts_with("POST") {
+                    let text = String::from_utf8_lossy(&body[..len.min(body.len())]).to_string();
+                    if !text.trim().is_empty() {
+                        let _ = app2.emit("qwenweb://code", text);
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn find_header_end(buf: &[u8]) -> Option<usize> {
+    buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
+}
+
+#[cfg(target_os = "linux")]
+use std::io::Write;
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
@@ -280,15 +576,24 @@ fn main() {
         .manage(Procs(Mutex::new(HashMap::new())))
         .setup(|app| {
             let handle = app.handle().clone();
+            #[cfg(target_os = "linux")]
+            start_bridge_server(handle.clone());
             if let Some(main) = app.get_webview_window("main") {
                 main.on_window_event(move |ev| match ev {
                     WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                         let _ = handle.emit("win://sync", ());
+                        #[cfg(target_os = "linux")]
+                        if let WindowEvent::Resized(size) = ev {
+                            let scale = handle
+                                .get_webview_window("main")
+                                .and_then(|w| w.scale_factor().ok())
+                                .unwrap_or(1.0);
+                            let l = size.to_logical::<i32>(scale);
+                            qwen::resize_main(&handle, l.width, l.height);
+                        }
                     }
                     WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
-                        if let Some(ov) = handle.get_webview_window("qwenweb") {
-                            let _ = ov.close();
-                        }
+                        let _ = handle.emit("win://close", ());
                     }
                     _ => {}
                 });
