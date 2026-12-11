@@ -1,6 +1,6 @@
 [package]
 name = "universalcoder"
-version = "0.1.0"
+version = "0.1.1"
 description = "Multisystem AI-assisted development tool"
 authors = ["elistratov"]
 edition = "2021"
