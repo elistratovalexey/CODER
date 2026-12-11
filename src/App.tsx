@@ -36,21 +36,22 @@ function App() {
       const shell = isWin ? 'cmd' : 'bash';
       const args = isWin ? ['/c', cmd] : ['-lc', cmd];
       
-      const command = Command.create(shell, args);
+      // В Tauri v2 обработчики вешаются на Command ДО spawn()
+      const command = Command.create(shell, args)
+        .on('stdout', (data: string) => {
+          term.writeln(data);
+        })
+        .on('stderr', (data: string) => {
+          term.writeln(`\x1b[31m${data}\x1b[0m`);
+        })
+        .on('close', (data: { code: number | null }) => {
+          term.write(`\x1b[2m[exit ${data.code}]\x1b[0m\r\n$ `);
+        });
+      
       const child = await command.spawn();
       
-      // Явно типизируем callback'и для TypeScript
-      child.stdout.on('data', (line: string) => {
-        term.writeln(line);
-      });
-      
-      child.stderr.on('data', (line: string) => {
-        term.writeln(`\x1b[31m${line}\x1b[0m`);
-      });
-      
-      child.on('close', (data: { code: number | null }) => {
-        term.write(`\x1b[2m[exit ${data.code}]\x1b[0m\r\n$ `);
-      });
+      // Ждём завершения процесса
+      await child.waitForExit();
     } catch (e: any) {
       term.writeln(`\x1b[31mError: ${e.message || e}\x1b[0m`);
     }
