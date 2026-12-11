@@ -60,13 +60,13 @@ fn app_version() -> String {
 
 #[tauri::command]
 fn qwen_web_open(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
-    let win = app.get_webview_window("main").ok_or("main window not found")?;
+    let win = app.get_window("main").ok_or("main window not found")?;
     if let Some(wv) = app.get_webview("qwenweb") {
         wv.set_position(LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
         wv.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
         return Ok(());
     }
-    let url: tauri::Url = "https://chat.qwen.ai/".parse().map_err(|e| e.to_string())?;
+    let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
     let builder = WebviewBuilder::new("qwenweb", WebviewUrl::External(url)).initialization_script(BRIDGE);
     win.add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(w, h))
         .map_err(|e| e.to_string())?;
