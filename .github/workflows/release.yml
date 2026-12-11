@@ -5,6 +5,11 @@ on:
     branches:
       - main
 
+# Защита от параллельных запусков — новые пуши ждут завершения предыдущих
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -13,6 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       new_version: ${{ steps.bump.outputs.new_version }}
+      should_build: ${{ steps.check.outputs.should_build }}
       changelog: ${{ steps.changelog.outputs.changelog }}
     steps:
       - name: Checkout repository
@@ -26,27 +32,34 @@ jobs:
         with:
           node-version: 22
 
-      - name: Bump version (custom script)
-        id: bump
+      # ⛔ КРИТИЧНО: если последний коммит — это авто-бамп, пропускаем
+      - name: Check if skip needed
+        id: check
         run: |
-          # Читаем текущую версию из package.json
+          LAST_MSG=$(git log -1 --pretty=%B)
+          echo "Last commit: $LAST_MSG"
+          if echo "$LAST_MSG" | grep -q "\[skip ci\]"; then
+            echo "⏭️ Detected [skip ci] marker — skipping version bump"
+            echo "should_build=false" >> $GITHUB_OUTPUT
+          else
+            echo "✅ Proceeding with version bump"
+            echo "should_build=true" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Bump version
+        id: bump
+        if: steps.check.outputs.should_build == 'true'
+        run: |
           CURRENT=$(node -p "require('./package.json').version")
           echo "Current version: $CURRENT"
           
-          # Разбиваем на части
           IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
-          
-          # Анализируем последний коммит для определения типа бампа
           LAST_MSG=$(git log -1 --pretty=%B)
-          echo "Last commit message: $LAST_MSG"
           
           if echo "$LAST_MSG" | grep -qiE 'BREAKING|major'; then
-            MAJOR=$((MAJOR + 1))
-            MINOR=0
-            PATCH=0
+            MAJOR=$((MAJOR + 1)); MINOR=0; PATCH=0
           elif echo "$LAST_MSG" | grep -qiE 'feat|minor'; then
-            MINOR=$((MINOR + 1))
-            PATCH=0
+            MINOR=$((MINOR + 1)); PATCH=0
           else
             PATCH=$((PATCH + 1))
           fi
@@ -54,64 +67,47 @@ jobs:
           NEW_VERSION="$MAJOR.$MINOR.$PATCH"
           echo "New version: $NEW_VERSION"
           
-          # Обновляем package.json
-          node -e "
-            const pkg = require('./package.json');
-            pkg.version = '$NEW_VERSION';
-            require('fs').writeFileSync('package.json', JSON.stringify(pkg, null, 2));
-          "
-          
-          # Обновляем Cargo.toml
+          node -e "const p=require('./package.json');p.version='$NEW_VERSION';require('fs').writeFileSync('package.json',JSON.stringify(p,null,2));"
           sed -i "s/^version = .*/version = \"$NEW_VERSION\"/" src-tauri/Cargo.toml
+          node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8'));c.version='$NEW_VERSION';fs.writeFileSync('src-tauri/tauri.conf.json',JSON.stringify(c,null,2));"
           
-          # Обновляем tauri.conf.json
-          node -e "
-            const fs = require('fs');
-            const conf = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json', 'utf8'));
-            conf.version = '$NEW_VERSION';
-            fs.writeFileSync('src-tauri/tauri.conf.json', JSON.stringify(conf, null, 2));
-          "
-          
-          # Сохраняем версию для следующих шагов
-          echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
-          
-          # Коммитим изменения версии
           git config --local user.email "action@github.com"
           git config --local user.name "GitHub Action"
           git add package.json src-tauri/Cargo.toml src-tauri/tauri.conf.json
-          git commit -m "ci: bump version to $NEW_VERSION" || echo "Nothing to commit"
+          
+          # 🔑 ГЛАВНОЕ: добавляем [skip ci] в коммит, чтобы не запускать workflow снова
+          git commit -m "ci: bump version to $NEW_VERSION [skip ci]"
           git push origin HEAD:main
           
-          # Создаём тег
           git tag -a "v$NEW_VERSION" -m "Release v$NEW_VERSION"
           git push origin "v$NEW_VERSION"
+          
+          echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
 
       - name: Generate changelog
         id: changelog
+        if: steps.check.outputs.should_build == 'true'
         run: |
           NEW_VERSION=${{ steps.bump.outputs.new_version }}
           PREVIOUS_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
-          
           if [ -z "$PREVIOUS_TAG" ]; then
             CHANGELOG="Initial release UniversalCoder v$NEW_VERSION"
           else
             CHANGELOG=$(git log $PREVIOUS_TAG..HEAD --pretty=format:"- %s (%h)" --no-merges)
           fi
-          
           echo "changelog<<CHANGELOG_EOF" >> $GITHUB_OUTPUT
           echo "$CHANGELOG" >> $GITHUB_OUTPUT
           echo "CHANGELOG_EOF" >> $GITHUB_OUTPUT
 
   build:
     needs: bump-version
+    if: needs.bump-version.outputs.should_build == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
           - platform: 'ubuntu-latest'
-            args: ''
           - platform: 'windows-latest'
-            args: ''
 
     runs-on: ${{ matrix.platform }}
     steps:
@@ -143,16 +139,12 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: "UniversalCoder v__VERSION__"
           releaseBody: |
             ## Changes in v__VERSION__
-            
             ${{ needs.bump-version.outputs.changelog }}
-            
             ---
             **UniversalCoder auto build** | Platform: ${{ matrix.platform }}
           releaseDraft: false
