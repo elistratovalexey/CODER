@@ -15,8 +15,8 @@
     "xterm": "^5.3.0",
     "xterm-addon-fit": "^0.8.0",
     "lucide-react": "^0.300.0",
-    "@tauri-apps/plugin-shell": "^2.0.0",
-    "@tauri-apps/plugin-updater": "^2.0.0"
+    "@tauri-apps/plugin-shell": "^2.6.0",
+    "@tauri-apps/plugin-updater": "^2.14.0"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.0.0",
