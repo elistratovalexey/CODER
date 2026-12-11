@@ -1,141 +1,159 @@
-import { useEffect, useRef, useState } from 'react';
-import { Terminal } from 'xterm';
-import { FitAddon } from 'xterm-addon-fit';
-import { Command } from '@tauri-apps/plugin-shell';
-import 'xterm/css/xterm.css';
-import { Send, Play, Github, Terminal as TerminalIcon, RefreshCw } from 'lucide-react';
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import { Settings as SettingsIcon, RefreshCw, Download, X, CheckCircle2, AlertTriangle, XCircle, Info } from "lucide-react";
+import ChatPane from "./components/ChatPane";
+import TerminalPane from "./components/TerminalPane";
+import GitHubPane from "./components/GitHubPane";
+import SettingsDrawer from "./components/SettingsDrawer";
+import { loadSettings, saveSettings, type Settings } from "./lib/settings";
+import { ghLatestRelease, ghFailedStep, cmpVersion } from "./lib/api";
+import type { Release, Run, Toast, ToastKind } from "./lib/types";
 
-function App() {
-  const termRef = useRef<HTMLDivElement>(null);
-  const termInstance = useRef<Terminal | null>(null);
-  const [chatMessages, setChatMessages] = useState<{role: 'user'|'assistant', content: string}[]>([
-    { role: 'assistant', content: 'Привет! Я UniversalCoder AI. Напиши команду или попроси код — кнопка ▶ отправит её в терминал.' }
-  ]);
-  const [input, setInput] = useState('');
-  const [currentVersion] = useState('0.1.0');
+export default function App() {
+  const [settings, setSettings] = useState<Settings>(loadSettings);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [pendingCmd, setPendingCmd] = useState<{ cmd: string; nonce: number } | null>(null);
+  const [externalPrompt, setExternalPrompt] = useState<{ text: string; nonce: number } | null>(null);
+  const [version, setVersion] = useState("0.1.0");
+  const [update, setUpdate] = useState<Release | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [drawer, setDrawer] = useState(false);
+  const [splitX, setSplitX] = useState(46);
+  const [splitY, setSplitY] = useState(52);
+  const mainRef = useRef<HTMLDivElement>(null);
+  const dragRef = useRef<{ axis: "x" | "y"; start: number; base: number } | null>(null);
+
+  const toast = (kind: ToastKind, text: string) => {
+    const id = Date.now() + Math.random();
+    setToasts(t => [...t, { id, kind, text }]);
+    setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4200);
+  };
+
+  useEffect(() => { invoke<string>("app_version").then(setVersion).catch(() => {}); }, []);
+
+  const checkUpdate = async (silent: boolean) => {
+    setChecking(true);
+    try {
+      const rel = await ghLatestRelease(settings);
+      if (cmpVersion(rel.tag_name, version) > 0) {
+        setUpdate(rel);
+        if (!silent) toast("success", `Доступна версия ${rel.tag_name}`);
+      } else if (!silent) toast("info", `У вас актуальная версия v${version}`);
+    } catch {
+      if (!silent) toast("error", "Не удалось проверить обновления");
+    } finally { setChecking(false); }
+  };
+  useEffect(() => { void checkUpdate(true); /* eslint-disable-next-line */ }, []);
 
   useEffect(() => {
-    if (!termRef.current) return;
-    const term = new Terminal({ theme: { background: '#1e1e1e' }, fontSize: 14 });
-    const fit = new FitAddon();
-    term.loadAddon(fit);
-    term.open(termRef.current);
-    fit.fit();
-    term.write('\x1b[1;32mUniversalCoder Terminal\x1b[0m\r\n');
-    termInstance.current = term;
-    window.addEventListener('resize', () => fit.fit());
+    const move = (e: PointerEvent) => {
+      const d = dragRef.current; const box = mainRef.current;
+      if (!d || !box) return;
+      const r = box.getBoundingClientRect();
+      if (d.axis === "x") setSplitX(Math.min(72, Math.max(28, d.base + ((e.clientX - d.start) / r.width) * 100)));
+      else setSplitY(Math.min(78, Math.max(24, d.base + ((e.clientY - d.start) / r.height) * 100)));
+    };
+    const up = () => { dragRef.current = null; document.body.style.cursor = ""; };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
   }, []);
 
-  const runInTerminal = async (cmd: string) => {
-    const term = termInstance.current;
-    if (!term) return;
-    term.write(`\x1b[1;33m$ ${cmd}\x1b[0m\r\n`);
-    
-    try {
-      const isWin = navigator.platform.toLowerCase().includes('win');
-      const shell = isWin ? 'cmd' : 'bash';
-      const args = isWin ? ['/c', cmd] : ['-lc', cmd];
-      
-      const command = Command.create(shell, args);
-      
-      // stdout/stderr — это свойства-эмиттеры, НЕ события в .on()
-      command.stdout.on('data', (line: string) => {
-        term.writeln(line);
-      });
-      command.stderr.on('data', (line: string) => {
-        term.writeln(`\x1b[31m${line}\x1b[0m`);
-      });
-      
-      // close и error — вот эти события существуют в .on()
-      command.on('close', (data: { code: number | null; signal: number | null }) => {
-        term.write(`\x1b[2m[exit ${data.code}]\x1b[0m\r\n$ `);
-      });
-      command.on('error', (error: string) => {
-        term.writeln(`\x1b[31mProcess error: ${error}\x1b[0m`);
-      });
-      
-      await command.spawn();
-      // Завершение обрабатывается через событие 'close' выше
-    } catch (e: any) {
-      term.writeln(`\x1b[31mError: ${e.message || e}\x1b[0m`);
-    }
+  const startDrag = (axis: "x" | "y") => (e: React.PointerEvent) => {
+    dragRef.current = { axis, start: axis === "x" ? e.clientX : e.clientY, base: axis === "x" ? splitX : splitY };
+    document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
   };
 
-  const extractCommands = (text: string): string[] => {
-    const matches = [...text.matchAll(/```(?:bash|sh|shell|powershell|cmd)?\n([\s\S]*?)```/g)];
-    return matches.map(m => m[1].trim()).filter(Boolean);
+  const runInTerminal = (cmd: string) => {
+    setPendingCmd({ cmd, nonce: Date.now() });
+    toast("info", `Команда отправлена в терминал`);
   };
 
-  const handleSend = () => {
-    if (!input.trim()) return;
-    setChatMessages(prev => [...prev, { role: 'user', content: input }]);
-    const q = input;
-    setInput('');
-    setTimeout(() => {
-      setChatMessages(prev => [...prev, {
-        role: 'assistant',
-        content: `Выполню для запроса «${q}»:\n\`\`\`bash\n${q}\n\`\`\``
-      }]);
-    }, 400);
+  const diagnose = async (run: Run) => {
+    toast("info", "Собираю данные о падении…");
+    const step = await ghFailedStep(settings, run.id);
+    setExternalPrompt({
+      text: `Сборка GitHub Actions #${run.run_number} («${run.display_title}») завершилась с ошибкой на шаге: ${step}. Репозиторий ${settings.repo}. Предложи вероятные причины и команды для диагностики и исправления.`,
+      nonce: Date.now()
+    });
   };
+
+  const patch = (p: Partial<Settings>) => setSettings(s => ({ ...s, ...p }));
+  const save = () => { saveSettings(settings); toast("success", "Настройки сохранены"); setDrawer(false); };
+
+  const deb = update?.assets.find(a => a.name.endsWith(".deb"));
+  const exe = update?.assets.find(a => a.name.endsWith(".exe"));
+
+  const toastIcon = (k: ToastKind) =>
+    k === "success" ? <CheckCircle2 size={15} /> : k === "error" ? <XCircle size={15} /> : k === "warn" ? <AlertTriangle size={15} /> : <Info size={15} />;
 
   return (
-    <div className="flex h-screen w-screen bg-gray-900 text-white overflow-hidden">
-      <div className="w-1/2 flex flex-col border-r border-gray-700">
-        <div className="p-3 bg-gray-800 font-bold border-b border-gray-700 flex justify-between items-center">
-          <span>🤖 UniversalCoder AI</span>
-          <button className="flex items-center gap-2 px-3 py-1 rounded text-xs bg-blue-600 hover:bg-blue-700">
-            <RefreshCw size={16}/>
-            <span>v{currentVersion}</span>
-          </button>
+    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
+      <div className="aurora aurora-a" /><div className="aurora aurora-b" /><div className="aurora aurora-c" />
+      <div className="grain" />
+
+      <header className="relative z-10 flex h-14 shrink-0 items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)]/80 px-4 backdrop-blur">
+        <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
+          <defs><linearGradient id="lg" x1="0" y1="0" x2="26" y2="26"><stop stopColor="#4f8cff" /><stop offset="0.5" stopColor="#e879f9" /><stop offset="1" stopColor="#ffb020" /></linearGradient></defs>
+          <rect x="1" y="1" width="24" height="24" rx="7" stroke="url(#lg)" strokeWidth="2" />
+          <path d="M9 9l-3 4 3 4M17 9l3 4-3 4M14 8l-2 10" stroke="url(#lg)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+        <div className="leading-tight">
+          <div className="font-display text-[15px] font-bold tracking-wide bg-gradient-to-r from-[var(--blue)] via-[var(--magenta)] to-[var(--amber)] bg-clip-text text-transparent">UniversalCoder</div>
+          <div className="text-[10px] font-mono text-[var(--muted)]">AI · Terminal · CI</div>
         </div>
-        <div className="flex-1 overflow-y-auto p-4 space-y-4">
-          {chatMessages.map((m, i) => (
-            <div key={i} className={`p-3 rounded-lg ${m.role==='user'?'bg-blue-600 ml-8':'bg-gray-700 mr-8'}`}>
-              <div className="whitespace-pre-wrap font-mono text-sm">{m.content}</div>
-              {m.role==='assistant' && extractCommands(m.content).map((c, ci) => (
-                <button key={ci} onClick={()=>runInTerminal(c)}
-                  className="mt-2 flex items-center gap-1 bg-green-600 hover:bg-green-700 text-xs px-2 py-1 rounded">
-                  <Play size={12}/> В терминал: {c.split('\n')[0].slice(0,40)}
-                </button>
-              ))}
-            </div>
-          ))}
+        <span className="chip-static font-mono">v{version}</span>
+        <span className={`led ${settings.apiKey ? "led-ok" : "led-warn"}`} title={settings.apiKey ? "Qwen подключён" : "Qwen: нет ключа"} />
+        <div className="flex-1" />
+        <button className="btn" onClick={() => void checkUpdate(false)} disabled={checking}>
+          <RefreshCw size={14} className={checking ? "animate-spin" : ""} /> Обновление
+        </button>
+        <button className="btn" onClick={() => setDrawer(true)}><SettingsIcon size={14} /> Настройки</button>
+      </header>
+
+      {update && (
+        <div className="relative z-10 flex items-center gap-3 border-b border-[var(--amber)]/40 bg-gradient-to-r from-[var(--amber)]/15 via-[var(--magenta)]/10 to-[var(--blue)]/15 px-4 py-2">
+          <Download size={15} className="text-[var(--amber)]" />
+          <span className="text-[12px]">Доступна <b className="font-mono">{update.tag_name}</b> — установка поверх текущей версии, данные сохраняются.</span>
+          <div className="flex-1" />
+          {deb && <button className="mini-btn mini-btn-run" onClick={() => void invoke("open_external", { url: deb.browser_download_url })}>.deb ({(deb.size / 1048576).toFixed(1)} MB)</button>}
+          {exe && <button className="mini-btn mini-btn-run" onClick={() => void invoke("open_external", { url: exe.browser_download_url })}>.exe ({(exe.size / 1048576).toFixed(1)} MB)</button>}
+          <button className="mini-btn" onClick={() => void invoke("open_external", { url: update.html_url })}>Релиз</button>
+          <button className="mini-btn" onClick={() => setUpdate(null)}><X size={12} /></button>
         </div>
-        <div className="p-3 border-t border-gray-700 flex gap-2">
-          <input className="flex-1 bg-gray-800 border border-gray-600 rounded p-2 text-white"
-            value={input} onChange={e=>setInput(e.target.value)}
-            onKeyDown={e=>e.key==='Enter'&&handleSend()} placeholder="Спросите UniversalCoder..."/>
-          <button onClick={handleSend} className="bg-blue-600 hover:bg-blue-700 px-4 py-2 rounded"><Send size={16}/></button>
-        </div>
+      )}
+
+      <div ref={mainRef} className="relative z-10 flex min-h-0 flex-1">
+        <section className="min-w-0 min-h-0 border-r border-[var(--line)] bg-[var(--surface)]/60" style={{ width: `${splitX}%` }}>
+          <ChatPane settings={settings} onRun={runInTerminal} onToast={toast} externalPrompt={externalPrompt} />
+        </section>
+        <div className="splitter splitter-x" onPointerDown={startDrag("x")} />
+        <section className="flex min-w-0 min-h-0 flex-1 flex-col">
+          <div className="min-h-0 border-b border-[var(--line)] bg-[var(--surface)]/60" style={{ height: `${splitY}%` }}>
+            <TerminalPane fontSize={settings.fontSize} cwd={settings.cwd} pendingCmd={pendingCmd} onToast={toast} />
+          </div>
+          <div className="splitter splitter-y" onPointerDown={startDrag("y")} />
+          <div className="min-h-0 flex-1 bg-[var(--surface)]/60">
+            <GitHubPane settings={settings} onToast={toast} onDiagnose={(r) => void diagnose(r)} />
+          </div>
+        </section>
       </div>
-      <div className="w-1/2 flex flex-col">
-        <div className="h-1/2 flex flex-col border-b border-gray-700">
-          <div className="p-2 bg-gray-800 font-bold border-b border-gray-700 flex justify-between">
-            <span className="flex items-center gap-2"><TerminalIcon size={16}/> Terminal</span>
-            <span className="text-xs text-gray-400">live PTY</span>
-          </div>
-          <div ref={termRef} className="flex-1 bg-[#1e1e1e] p-2"/>
-        </div>
-        <div className="h-1/2 flex flex-col">
-          <div className="p-2 bg-gray-800 font-bold border-b border-gray-700 flex justify-between">
-            <span className="flex items-center gap-2"><Github size={16}/> GitHub Actions</span>
-            <span className="text-xs text-green-400">● v{currentVersion} Success</span>
-          </div>
-          <div className="flex-1 p-4 bg-gray-900 overflow-y-auto text-sm text-gray-400">
-            <div className="space-y-2">
-              <div className="flex justify-between items-center p-2 bg-gray-800 rounded border-l-4 border-green-500">
-                <span className="text-sm">main: auto version bump</span>
-                <span className="text-xs text-gray-400">Только что</span>
-              </div>
-              <p className="text-sm text-gray-400 mt-4">
-                Статус сборки обновляется автоматически. При ошибке компиляции лог появится в чате для анализа AI.
-              </p>
-            </div>
-          </div>
-        </div>
+
+      <footer className="relative z-10 flex h-8 shrink-0 items-center gap-4 border-t border-[var(--line)] bg-[var(--surface)]/80 px-4 text-[10px] font-mono text-[var(--muted)]">
+        <span>cwd: {settings.cwd || "~"}</span>
+        <span>model: {settings.model}</span>
+        <span>repo: {settings.repo}</span>
+        <span className="flex-1" />
+        <span>poll: {settings.pollSec}s</span>
+      </footer>
+
+      <SettingsDrawer open={drawer} settings={settings} onChange={patch} onClose={() => setDrawer(false)} onSave={save} />
+
+      <div className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2">
+        {toasts.map(t => (
+          <div key={t.id} className={`toast toast-${t.kind}`}>{toastIcon(t.kind)}<span>{t.text}</span></div>
+        ))}
       </div>
     </div>
   );
 }
-export default App;

@@ -1,0 +1,71 @@
+import { X, KeyRound, Save, RotateCcw } from "lucide-react";
+import type { Settings } from "../lib/settings";
+import { DEFAULTS } from "../lib/settings";
+
+interface Props {
+  open: boolean;
+  settings: Settings;
+  onChange: (patch: Partial<Settings>) => void;
+  onClose: () => void;
+  onSave: () => void;
+}
+
+export default function SettingsDrawer({ open, settings, onChange, onClose, onSave }: Props) {
+  return (
+    <>
+      <div className={`scrim ${open ? "scrim-open" : ""}`} onClick={onClose} />
+      <aside className={`drawer ${open ? "drawer-open" : ""}`}>
+        <div className="flex items-center justify-between border-b border-[var(--line)] p-4">
+          <span className="flex items-center gap-2 font-bold text-[var(--text)]"><KeyRound size={16} className="text-[var(--amber)]" /> Настройки</span>
+          <button className="mini-btn" onClick={onClose}><X size={13} /></button>
+        </div>
+        <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <label className="block space-y-1">
+            <span className="lbl">Qwen API-ключ (DashScope)</span>
+            <input type="password" className="field font-mono" value={settings.apiKey} onChange={e => onChange({ apiKey: e.target.value })} placeholder="sk-…" />
+          </label>
+          <label className="block space-y-1">
+            <span className="lbl">Эндпоинт Qwen</span>
+            <select className="field" value={settings.baseUrl} onChange={e => onChange({ baseUrl: e.target.value })}>
+              <option value="https://dashscope-intl.aliyuncs.com/compatible-mode/v1">International</option>
+              <option value="https://dashscope.aliyuncs.com/compatible-mode/v1">China</option>
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="lbl">Модель</span>
+            <select className="field" value={settings.model} onChange={e => onChange({ model: e.target.value })}>
+              <option value="qwen-plus">qwen-plus</option>
+              <option value="qwen-max">qwen-max</option>
+              <option value="qwen-turbo">qwen-turbo</option>
+              <option value="qwen-coder-plus">qwen-coder-plus</option>
+            </select>
+          </label>
+          <label className="block space-y-1">
+            <span className="lbl">Репозиторий GitHub</span>
+            <input className="field font-mono" value={settings.repo} onChange={e => onChange({ repo: e.target.value })} placeholder="owner/repo" />
+          </label>
+          <label className="block space-y-1">
+            <span className="lbl">GitHub-токен (необязательно, снимает лимит запросов)</span>
+            <input type="password" className="field font-mono" value={settings.ghToken} onChange={e => onChange({ ghToken: e.target.value })} placeholder="ghp_…" />
+          </label>
+          <label className="block space-y-1">
+            <span className="lbl">Рабочая папка терминала</span>
+            <input className="field font-mono" value={settings.cwd} onChange={e => onChange({ cwd: e.target.value })} placeholder="/home/elistratov/Basa_project/CODER" />
+          </label>
+          <label className="block space-y-1">
+            <span className="lbl">Интервал опроса GitHub: {settings.pollSec} с</span>
+            <input type="range" min={15} max={300} step={5} className="range" value={settings.pollSec} onChange={e => onChange({ pollSec: Number(e.target.value) })} />
+          </label>
+          <label className="block space-y-1">
+            <span className="lbl">Размер шрифта терминала: {settings.fontSize}px</span>
+            <input type="range" min={11} max={22} step={1} className="range" value={settings.fontSize} onChange={e => onChange({ fontSize: Number(e.target.value) })} />
+          </label>
+        </div>
+        <div className="flex gap-2 border-t border-[var(--line)] p-4">
+          <button className="btn btn-primary flex-1" onClick={onSave}><Save size={14} /> Сохранить</button>
+          <button className="btn" onClick={() => onChange({ ...DEFAULTS })}><RotateCcw size={14} /> Сброс</button>
+        </div>
+      </aside>
+    </>
+  );
+}
