@@ -3,7 +3,8 @@ import { Terminal } from "xterm";
 import { FitAddon } from "xterm-addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy, FolderOpen } from "lucide-react";
+import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy, FolderOpen, ClipboardPaste, Play } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import "xterm/css/xterm.css";
 import type { ToastFn } from "../lib/types";
@@ -19,25 +20,28 @@ interface Props {
 
 export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwdChange }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
   const [activeId, setActiveId] = useState<number | null>(null);
   const [line, setLine] = useState("");
   const [history, setHistory] = useState<string[]>([]);
   const [histIdx, setHistIdx] = useState(-1);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (!boxRef.current) return;
     const term = new Terminal({
       theme: { background: "#0a0f1c", foreground: "#dce7ff", cursor: "#22d3ee", selectionBackground: "#2b3f6b" },
-      fontSize, fontFamily: "'JetBrains Mono', ui-monospace, monospace", cursorBlink: true, convertEol: true
+      fontSize, fontFamily: "'JetBrains Mono', ui-monospace, monospace", cursorBlink: true, convertEol: true,
+      rightClickSelectsWord: true
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(boxRef.current);
     requestAnimationFrame(() => fit.fit());
     term.writeln("\x1b[1;36m╭─ UniversalCoder Terminal ─╮\x1b[0m");
-    term.writeln("\x1b[2mВведите команду ниже или нажмите ▶ в чате\x1b[0m");
+    term.writeln("\x1b[2mПКМ — меню вставки · средняя кнопка — вставить · Enter — выполнить\x1b[0m");
     termRef.current = term; fitRef.current = fit;
 
     const ro = new ResizeObserver(() => fit.fit());
@@ -64,6 +68,20 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
     fitRef.current?.fit();
   }, [fontSize]);
 
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") close(); };
+    window.addEventListener("pointerdown", close);
+    window.addEventListener("keydown", key);
+    window.addEventListener("blur", close);
+    return () => {
+      window.removeEventListener("pointerdown", close);
+      window.removeEventListener("keydown", key);
+      window.removeEventListener("blur", close);
+    };
+  }, [menu]);
+
   const run = async (cmd: string) => {
     const t = termRef.current; if (!t || !cmd.trim()) return;
     t.writeln(`\x1b[1;33m$ ${cmd}\x1b[0m`);
@@ -89,9 +107,33 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
     catch { onToast("error", "Не удалось остановить процесс"); }
   };
 
-  const pickDir = async () => {
-    const dir = await open({ directory: true, multiple: false, title: "Рабочая папка терминала" });
-    if (typeof dir === "string") { onCwdChange(dir); onToast("success", `Рабочая папка: ${dir}`); }
+  const readClip = async (): Promise<string> => {
+    try { return (await readText()) ?? ""; } catch { /* fallback */ }
+    try { return await navigator.clipboard.readText(); } catch { return ""; }
+  };
+
+  const writeClip = async (text: string): Promise<boolean> => {
+    try { await writeText(text); return true; } catch { return copyText(text); }
+  };
+
+  const pasteLine = async () => {
+    const t = await readClip();
+    if (!t) { onToast("warn", "Буфер обмена пуст"); return; }
+    setLine(l => l + t);
+    inputRef.current?.focus();
+  };
+
+  const pasteRun = async () => {
+    const t = (await readClip()).trim();
+    if (!t) { onToast("warn", "Буфер обмена пуст"); return; }
+    setLine("");
+    await run(t);
+  };
+
+  const copySel = async () => {
+    const s = termRef.current?.getSelection() ?? "";
+    if (!s) { onToast("warn", "Нет выделения в терминале"); return; }
+    onToast((await writeClip(s)) ? "success" : "error", "Выделение скопировано");
   };
 
   const copyLog = async () => {
@@ -99,7 +141,28 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
     const buf = t.buffer.active;
     const lines: string[] = [];
     for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
-    onToast((await copyText(lines.join("\n").replace(/\n+$/, ""))) ? "success" : "error", "Лог терминала скопирован");
+    onToast((await writeClip(lines.join("\n").replace(/\n+$/, ""))) ? "success" : "error", "Лог терминала скопирован");
+  };
+
+  const pickDir = async () => {
+    const dir = await open({ directory: true, multiple: false, title: "Рабочая папка терминала" });
+    if (typeof dir === "string") { onCwdChange(dir); onToast("success", `Рабочая папка: ${dir}`); }
+  };
+
+  const openMenu = (e: React.MouseEvent) => {
+    e.preventDefault();
+    setMenu({
+      x: Math.min(e.clientX, window.innerWidth - 240),
+      y: Math.min(e.clientY, window.innerHeight - 220)
+    });
+  };
+
+  const onBoxPaste = (e: React.ClipboardEvent) => {
+    const t = e.clipboardData.getData("text");
+    if (!t) return;
+    e.preventDefault();
+    setLine(l => l + t);
+    inputRef.current?.focus();
   };
 
   return (
@@ -116,10 +179,19 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
           <span className="text-[10px] font-mono text-[var(--muted)] truncate max-w-[220px]">{cwd || "~"}</span>
         </div>
       </div>
-      <div ref={boxRef} className="flex-1 min-h-0 bg-[#0a0f1c] px-2 py-1" />
-      <div className="flex items-center gap-2 border-t border-[var(--line)] bg-[var(--surface)] px-3 py-2">
+
+      <div
+        ref={boxRef}
+        className="flex-1 min-h-0 bg-[#0a0f1c] px-2 py-1"
+        onContextMenu={openMenu}
+        onPaste={onBoxPaste}
+        onAuxClick={e => { if (e.button === 1) { e.preventDefault(); void pasteLine(); } }}
+      />
+
+      <div className="flex items-center gap-2 border-t border-[var(--line)] bg-[var(--surface)] px-3 py-2" onContextMenu={openMenu}>
         <span className="font-mono text-[var(--green)] text-[13px]">$</span>
         <input
+          ref={inputRef}
           className="flex-1 bg-transparent font-mono text-[13px] text-[var(--text)] outline-none placeholder:text-[var(--muted)]"
           value={line}
           onChange={e => setLine(e.target.value)}
@@ -128,10 +200,23 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
             else if (e.key === "ArrowUp") { e.preventDefault(); const i = histIdx < 0 ? history.length - 1 : Math.max(0, histIdx - 1); if (history[i]) { setHistIdx(i); setLine(history[i]); } }
             else if (e.key === "ArrowDown") { e.preventDefault(); if (histIdx >= 0) { const i = histIdx + 1; if (i >= history.length) { setHistIdx(-1); setLine(""); } else { setHistIdx(i); setLine(history[i]); } } }
           }}
-          placeholder="введите команду и нажмите Enter… (↑/↓ — история)"
+          placeholder="введите команду или ПКМ → вставить… (↑/↓ — история)"
         />
         <button className="mini-btn mini-btn-run" onClick={() => { void run(line); setLine(""); }}><CornerDownLeft size={11} /></button>
       </div>
+
+      {menu && (
+        <div className="ctx-menu" style={{ left: menu.x, top: menu.y }} onPointerDown={e => e.stopPropagation()}>
+          <button className="ctx-item" onClick={() => { setMenu(null); void pasteLine(); }}><ClipboardPaste size={12} /> Вставить в строку</button>
+          <button className="ctx-item ctx-run" onClick={() => { setMenu(null); void pasteRun(); }}><Play size={12} /> Вставить и выполнить</button>
+          <button className="ctx-item" onClick={() => { setMenu(null); void copySel(); }}><Copy size={12} /> Копировать выделение</button>
+          <div className="ctx-sep" />
+          <button className="ctx-item" onClick={() => { setMenu(null); termRef.current?.clear(); }}><Eraser size={12} /> Очистить терминал</button>
+          {activeId !== null && (
+            <button className="ctx-item ctx-stop" onClick={() => { setMenu(null); void stop(); }}><Square size={12} /> Остановить процесс</button>
+          )}
+        </div>
+      )}
     </div>
   );
 }
