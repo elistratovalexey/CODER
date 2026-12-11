@@ -20,7 +20,7 @@ function App() {
     term.loadAddon(fit);
     term.open(termRef.current);
     fit.fit();
-    term.write('\x1b[1;32mUniversal Viewer Terminal\x1b[0m\r\n');
+    term.write('\x1b[1;32mUniversalCoder Terminal\x1b[0m\r\n');
     termInstance.current = term;
     window.addEventListener('resize', () => fit.fit());
   }, []);
@@ -61,7 +61,7 @@ function App() {
   return (
     <div className="flex h-screen w-screen bg-gray-900 text-white overflow-hidden">
       <div className="w-1/2 flex flex-col border-r border-gray-700">
-        <div className="p-3 bg-gray-800 font-bold border-b border-gray-700">🤖 Qwen AI Assistant</div>
+        <div className="p-3 bg-gray-800 font-bold border-b border-gray-700">🤖 UniversalCoder AI</div>
         <div className="flex-1 overflow-y-auto p-4 space-y-4">
           {chatMessages.map((m, i) => (
             <div key={i} className={`p-3 rounded-lg ${m.role==='user'?'bg-blue-600 ml-8':'bg-gray-700 mr-8'}`}>

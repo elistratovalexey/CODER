@@ -1,4 +1,4 @@
-name: Release Universal Viewer
+name: Release UniversalCoder
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
       - main
 
 permissions:
-  contents: write # Критически важно для создания тегов и релизов
+  contents: write
 
 jobs:
   build:
@@ -29,7 +29,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: 'npm'
 
       - name: Install Rust
@@ -50,7 +50,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: v__VERSION__
-          releaseName: "Universal Viewer v__VERSION__"
-          releaseBody: "Автоматическая мультисистемная сборка."
+          releaseName: "UniversalCoder v__VERSION__"
+          releaseBody: "Автоматическая мультисистемная сборка UniversalCoder."
           releaseDraft: false
           prerelease: false
