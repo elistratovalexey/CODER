@@ -88,35 +88,40 @@ fn app_version() -> String {
 #[cfg(target_os = "linux")]
 mod qwen {
     use tauri::Manager;
-    use webkit2gtk::gtk::prelude::*;
-    use webkit2gtk::prelude::*;
+    use gtk::prelude::*;
     use webkit2gtk::{
         CookieManagerExt, SettingsExt, UserContentInjectedFrames, UserContentManager,
-        UserScript, UserScriptInjectionTime, WebContextExt, WebView, WebViewBuilder, WidgetExt,
+        UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContextExt, WebView, WebViewExt,
     };
 
     const MAIN_NAME: &str = "uc-main";
     const CHAT_NAME: &str = "uc-qwen";
 
-    fn ensure_layout(main_wv: &WebView) -> Option<webkit2gtk::gtk::Fixed> {
+    fn ensure_layout(main_wv: &WebView) -> Option<gtk::Fixed> {
         main_wv.set_widget_name(MAIN_NAME);
         let parent = main_wv.parent()?;
-        if parent.is::<webkit2gtk::gtk::Fixed>() {
-            return parent.downcast::<webkit2gtk::gtk::Fixed>().ok();
+        if let Ok(f) = parent.clone().downcast::<gtk::Fixed>() {
+            return Some(f);
         }
-        let fixed = webkit2gtk::gtk::Fixed::new();
+        let cont = parent.downcast_ref::<gtk::Container>()?;
+        let fixed = gtk::Fixed::new();
         let w = main_wv.allocated_width().max(1);
         let h = main_wv.allocated_height().max(1);
         main_wv.set_size_request(w, h);
-        parent.container_remove(main_wv);
+        cont.remove(main_wv);
         fixed.put(main_wv, 0, 0);
-        parent.container_add(&fixed);
+        cont.add(&fixed);
+        fixed.set_hexpand(true);
+        fixed.set_vexpand(true);
+        if let Some(bx) = parent.downcast_ref::<gtk::Box>() {
+            bx.set_child_packing(&fixed, true, true, 0, gtk::PackType::Start);
+        }
         fixed.show();
         main_wv.show();
         Some(fixed)
     }
 
-    fn find_chat(fixed: &webkit2gtk::gtk::Fixed) -> Option<WebView> {
+    fn find_chat(fixed: &gtk::Fixed) -> Option<WebView> {
         fixed
             .children()
             .into_iter()
@@ -124,7 +129,7 @@ mod qwen {
             .and_then(|w| w.downcast::<WebView>().ok())
     }
 
-    fn place(fixed: &webkit2gtk::gtk::Fixed, chat: &WebView, x: f64, y: f64, w: f64, h: f64) {
+    fn place(fixed: &gtk::Fixed, chat: &WebView, x: f64, y: f64, w: f64, h: f64) {
         fixed.move_(chat, x.max(0.0) as i32, y.max(0.0) as i32);
         chat.set_size_request(w.max(1.0) as i32, h.max(1.0) as i32);
     }
@@ -145,7 +150,7 @@ mod qwen {
                         &[],
                         &[],
                     ));
-                    let c = WebViewBuilder::new().user_content_manager(&ucm).build();
+                    let c = WebView::builder().user_content_manager(&ucm).build();
                     c.set_widget_name(CHAT_NAME);
                     if let Some(s) = c.settings() {
                         s.set_user_agent(Some(super::UA));
@@ -190,7 +195,7 @@ mod qwen {
             let main_wv = p.inner();
             if let Some(fixed) = ensure_layout(&main_wv) {
                 if let Some(chat) = find_chat(&fixed) {
-                    fixed.container_remove(&chat);
+                    fixed.remove(&chat);
                 }
             }
         })
@@ -330,36 +335,8 @@ mod qwenwin {
     }
 
     pub fn cookies(app: &tauri::AppHandle, header: String) -> Result<usize, String> {
-        let wv = app.get_webview("qwenweb").ok_or("Сначала откройте режим «Проекты»")?;
-        let pairs: Vec<(String, String)> = header
-            .split(';')
-            .filter_map(|q| q.split_once('='))
-            .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
-            .filter(|(k, _)| !k.is_empty())
-            .collect();
-        if pairs.is_empty() {
-            return Err("Пустой заголовок Cookie".into());
-        }
-        let count = pairs.len();
-        wv.with_webview(move |platform| {
-            use webkit2gtk::{CookieManagerExt, WebContextExt, WebViewExt};
-            let webkit = platform.inner();
-            if let Some(ctx) = webkit.web_context() {
-                if let Some(cm) = ctx.cookie_manager() {
-                    for (name, value) in &pairs {
-                        for domain in [".qwen.ai", "chat.qwen.ai"] {
-                            let mut cookie = soup::Cookie::new(domain, name, value, "/", -1);
-                            cookie.set_secure(true);
-                            cookie.set_http_only(true);
-                            cm.add_cookie(&mut cookie, None::<&webkit2gtk::gio::Cancellable>, |_| {});
-                        }
-                    }
-                }
-            }
-        })
-        .map_err(|e| e.to_string())?;
-        let _ = wv.eval("location.reload()");
-        Ok(count)
+        let _ = (app, pairs);
+        Err("Импорт сессии доступен на Ubuntu. На Windows используйте API-чат или браузер.".into())
     }
 }
 
