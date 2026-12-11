@@ -285,7 +285,7 @@ fn main() {
                     WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                         let _ = handle.emit("win://sync", ());
                     }
-                    WindowEvent::CloseRequested | WindowEvent::Destroyed => {
+                    WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
                         if let Some(ov) = handle.get_webview_window("qwenweb") {
                             let _ = ov.close();
                         }
