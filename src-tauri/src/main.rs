@@ -67,7 +67,9 @@ fn qwen_web_open(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Resul
         return Ok(());
     }
     let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
-    let builder = WebviewBuilder::new("qwenweb", WebviewUrl::External(url)).initialization_script(BRIDGE);
+    let builder = WebviewBuilder::new("qwenweb", WebviewUrl::External(url))
+        .user_agent("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
+        .initialization_script(BRIDGE);
     win.add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(w, h))
         .map_err(|e| e.to_string())?;
     Ok(())
@@ -96,6 +98,53 @@ fn qwen_web_close(app: tauri::AppHandle) -> Result<(), String> {
         let _ = wv.close();
     }
     Ok(())
+}
+
+#[tauri::command]
+fn qwen_web_cookies(app: tauri::AppHandle, header: String) -> Result<usize, String> {
+    let wv = app.get_webview("qwenweb").ok_or("Сначала откройте режим «Проекты»")?;
+    let pairs: Vec<(String, String)> = header
+        .split(';')
+        .filter_map(|p| p.split_once('='))
+        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
+        .filter(|(k, _)| !k.is_empty())
+        .collect();
+    if pairs.is_empty() {
+        return Err("Пустой заголовок Cookie".into());
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let count = pairs.len();
+        wv.with_webview(move |platform| {
+            use webkit2gtk::glib::translate::from_glib_none;
+            unsafe {
+                let webkit: webkit2gtk::WebView =
+                    from_glib_none(platform.inner() as *mut webkit2gtk::ffi::WebKitWebView);
+                if let Some(ctx) = webkit.web_context() {
+                    if let Some(cm) = ctx.cookie_manager() {
+                        for (name, value) in &pairs {
+                            for domain in [".qwen.ai", "chat.qwen.ai"] {
+                                let cookie = webkit2gtk::soup::Cookie::new(domain, name, value, "/", -1);
+                                cookie.set_secure(true);
+                                cookie.set_http_only(true);
+                                cm.add_cookie(&cookie, None::<&webkit2gtk::gio::Cancellable>, |_| {});
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        let _ = wv.eval("location.reload()");
+        return Ok(count);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pairs;
+        Err("Импорт сессии доступен на Ubuntu. На Windows используйте API-чат или браузер.".into())
+    }
 }
 
 #[tauri::command]
@@ -221,6 +270,7 @@ fn main() {
             qwen_web_bounds,
             qwen_web_reload,
             qwen_web_close,
+            qwen_web_cookies,
             run_command,
             term_kill,
             open_external

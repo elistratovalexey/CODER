@@ -1,6 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { Globe, RefreshCw, ExternalLink, MessageSquare } from "lucide-react";
+import { Globe, RefreshCw, ExternalLink, MessageSquare, LogIn, KeyRound } from "lucide-react";
 import type { ToastFn } from "../lib/types";
 
 interface Props {
@@ -10,6 +10,8 @@ interface Props {
 
 export default function QwenWebPane({ onToast, onBack }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const [cookie, setCookie] = useState("");
+  const [applying, setApplying] = useState(false);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -32,19 +34,50 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const applySession = async () => {
+    if (!cookie.trim()) { onToast("warn", "Вставьте заголовок Cookie из браузера"); return; }
+    setApplying(true);
+    try {
+      const n = await invoke<number>("qwen_web_cookies", { header: cookie });
+      onToast("success", `Сессия перенесена: ${n} cookies. Панель перезагружается.`);
+      setCookie("");
+    } catch (e) {
+      onToast("error", String(e));
+    } finally { setApplying(false); }
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="pane-head">
         <span className="flex items-center gap-2"><Globe size={15} className="text-[var(--cyan)]" /> chat.qwen.ai — проекты</span>
         <div className="flex items-center gap-1.5">
+          <button className="mini-btn mini-btn-run" title="Войти через Google в системном браузере" onClick={() => void invoke("open_external", { url: "https://chat.qwen.ai/" })}>
+            <LogIn size={11} /> Войти в браузере
+          </button>
           <button className="mini-btn" onClick={onBack}><MessageSquare size={11} /> API-чат</button>
           <button className="mini-btn" onClick={() => void invoke("qwen_web_reload").catch(() => {})}><RefreshCw size={11} /></button>
           <button className="mini-btn" onClick={() => void invoke("open_external", { url: "https://chat.qwen.ai/" })}><ExternalLink size={11} /></button>
         </div>
       </div>
+
       <div ref={boxRef} className="flex-1 min-h-0 bg-[#0a0f1c]" />
-      <div className="border-t border-[var(--line)] bg-[var(--surface)] px-3 py-1.5 text-[10px] font-mono text-[var(--muted)]">
-        Выделите код в чате → кнопка «▶ В терминал» слева внизу, либо ▶ на блоке кода. Вход и проекты — как в веб-версии.
+
+      <div className="border-t border-[var(--line)] bg-[var(--surface)] px-3 py-2 space-y-1.5">
+        <div className="flex gap-2">
+          <input
+            className="field field-xs flex-1 font-mono"
+            type="password"
+            value={cookie}
+            onChange={e => setCookie(e.target.value)}
+            placeholder="Cookie: session=…; token=… (из DevTools браузера)"
+          />
+          <button className="btn btn-primary" disabled={applying} onClick={() => void applySession()}>
+            <KeyRound size={13} /> {applying ? "Переношу…" : "Перенести сессию"}
+          </button>
+        </div>
+        <div className="text-[10px] font-mono text-[var(--muted)] leading-relaxed">
+          1) «Войти в браузере» → вход через Google. 2) DevTools (F12) → Network → любой запрос к chat.qwen.ai → Request Headers → Cookie → скопировать значение. 3) Вставить сюда → «Перенести сессию». Проекты и чаты появятся в панели; выделенный код → «▶ В терминал».
+        </div>
       </div>
     </div>
   );
