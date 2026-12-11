@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { Globe, RefreshCw, ExternalLink, MessageSquare, LogIn, KeyRound } from "lucide-react";
 import type { ToastFn } from "../lib/types";
 
@@ -22,13 +23,16 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
     };
     const b = rect();
     invoke("qwen_web_open", b).catch(e => onToast("error", `Не удалось открыть chat.qwen.ai: ${e}`));
-    const ro = new ResizeObserver(() => {
+    const sync = () => {
       const r = rect();
       if (r.w > 40 && r.h > 40) void invoke("qwen_web_bounds", r).catch(() => {});
-    });
+    };
+    const ro = new ResizeObserver(sync);
     ro.observe(el);
+    const un = listen("win://sync", sync);
     return () => {
       ro.disconnect();
+      void un.then(f => f());
       void invoke("qwen_web_close").catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
