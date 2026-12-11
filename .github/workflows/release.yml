@@ -23,7 +23,6 @@ jobs:
         with:
           fetch-depth: 0
 
-      # Защита №1: пропускаем коммиты от ботов (на случай, если что-то запушит)
       - name: Guard against self-triggering
         id: guard
         run: |
@@ -38,8 +37,6 @@ jobs:
             echo "✅ Proceeding"
           fi
 
-      # Защита №2: версия берётся из ТЕГА, а не из package.json
-      # Это значит: даже если бы был push, версия не изменилась бы в репо
       - name: Compute next version from tags
         id: bump
         if: steps.guard.outputs.should_build == 'true'
@@ -97,16 +94,14 @@ jobs:
         with:
           fetch-depth: 0
 
-      # 🔑 Патчим версию ТОЛЬКО в памяти сборки — НЕ коммитим!
       - name: Patch version in config files (memory only)
-        run: |
         shell: bash
+        run: |
           V=${{ needs.prepare.outputs.new_version }}
           echo "Building UniversalCoder v$V"
           node -e "const p=require('./package.json');p.version='$V';require('fs').writeFileSync('package.json',JSON.stringify(p,null,2));"
           sed -i "s/^version = .*/version = \"$V\"/" src-tauri/Cargo.toml
           node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8'));c.version='$V';fs.writeFileSync('src-tauri/tauri.conf.json',JSON.stringify(c,null,2));"
-          # Никаких git add / git commit / git push — точка!
 
       - uses: actions/setup-node@v4
         with:
