@@ -3,7 +3,8 @@ import { Terminal } from "xterm";
 import { FitAddon } from "xterm-addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy } from "lucide-react";
+import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy, FolderOpen } from "lucide-react";
+import { open } from "@tauri-apps/plugin-dialog";
 import "xterm/css/xterm.css";
 import type { ToastFn } from "../lib/types";
 import { copyText } from "../lib/clipboard";
@@ -13,9 +14,10 @@ interface Props {
   cwd: string;
   pendingCmd: { cmd: string; nonce: number } | null;
   onToast: ToastFn;
+  onCwdChange: (dir: string) => void;
 }
 
-export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast }: Props) {
+export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwdChange }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<Terminal | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
@@ -89,6 +91,11 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast }: Pro
     catch { onToast("error", "Не удалось остановить процесс"); }
   };
 
+  const pickDir = async () => {
+    const dir = await open({ directory: true, multiple: false, title: "Рабочая папка терминала" });
+    if (typeof dir === "string") { onCwdChange(dir); onToast("success", `Рабочая папка: ${dir}`); }
+  };
+
   const copyLog = async () => {
     const t = termRef.current; if (!t) return;
     const buf = t.buffer.active;
@@ -105,6 +112,7 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast }: Pro
           {activeId !== null && (
             <button className="mini-btn mini-btn-stop" onClick={() => void stop()}><Square size={11} /> Стоп</button>
           )}
+          <button className="mini-btn" onClick={() => void pickDir()}><FolderOpen size={11} /> Папка</button>
           <button className="mini-btn" onClick={() => void copyLog()}><Copy size={11} /> Лог</button>
           <button className="mini-btn" onClick={() => termRef.current?.clear()}><Eraser size={11} /> Очистить</button>
           <span className="text-[10px] font-mono text-[var(--muted)] truncate max-w-[220px]">{cwd || "~"}</span>

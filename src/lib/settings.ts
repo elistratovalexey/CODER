@@ -34,3 +34,5 @@ export function saveSettings(s: Settings) {
 }
 export const effectiveBase = (s: Settings) => s.customEndpoint.trim() || s.baseUrl;
 export const effectiveModel = (s: Settings) => s.customModel.trim() || s.model;
+
+export const TOKEN_PLAN_BASE = "https://token-plan.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1";

@@ -135,7 +135,7 @@ export default function App() {
         <div className="splitter splitter-x" onPointerDown={startDrag("x")} />
         <section className="flex min-w-0 min-h-0 flex-1 flex-col">
           <div className="min-h-0 border-b border-[var(--line)] bg-[var(--surface)]/60" style={{ height: `${splitY}%` }}>
-            <TerminalPane fontSize={settings.fontSize} cwd={settings.cwd} pendingCmd={pendingCmd} onToast={toast} />
+            <TerminalPane fontSize={settings.fontSize} cwd={settings.cwd} pendingCmd={pendingCmd} onToast={toast} onCwdChange={(d) => { patch({ cwd: d }); saveSettings({ ...settings, cwd: d }); }} />
           </div>
           <div className="splitter splitter-y" onPointerDown={startDrag("y")} />
           <div className="min-h-0 flex-1 bg-[var(--surface)]/60">

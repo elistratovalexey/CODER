@@ -40,7 +40,11 @@ fn run_command(
         c.creation_flags(0x08000000);
     }
 
-    if let Some(dir) = cwd.filter(|d| !d.trim().is_empty()) {
+    let dir = cwd
+        .filter(|d| !d.trim().is_empty())
+        .or_else(|| std::env::var("HOME").ok())
+        .or_else(|| std::env::var("USERPROFILE").ok());
+    if let Some(dir) = dir {
         if std::path::Path::new(&dir).is_dir() {
             c.current_dir(dir);
         }
@@ -71,7 +75,6 @@ fn run_command(
     let app3 = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(120));
-        // FIX E0716: привязываем State к переменной, чтобы он жил дольше guard'а
         let procs = app3.state::<Procs>();
         let mut map = procs.0.lock().unwrap();
         match map.get_mut(&id) {
@@ -127,6 +130,7 @@ fn open_external(url: String) -> Result<(), String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(Procs(Mutex::new(HashMap::new())))
         .invoke_handler(tauri::generate_handler![app_version, run_command, term_kill, open_external])
         .run(tauri::generate_context!())

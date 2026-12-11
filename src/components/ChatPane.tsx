@@ -89,7 +89,14 @@ export default function ChatPane({ settings, density, onRun, onToast, externalPr
       setMessages(p => [...p, { role: "assistant", content: reply || "(пустой ответ)" }]);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      setMessages(p => [...p, { role: "assistant", content: `⚠️ Ошибка запроса: ${msg}` }]);
+      const hint = msg.includes("AccessDenied.Unpurchased")
+        ? "\n\nПодсказка: модель не подключена к аккаунту. Для бесплатного старта выберите qwen3.8-flash; для оплаченного Token Plan — эндпоинт Token Plan, ключ sk-sp-… и модель auto."
+        : msg.includes("FreeTierOnly")
+          ? "\n\nПодсказка: бесплатная квота исчерпана. Отключите Free Quota Only в консоли или перейдите на Token Plan."
+          : msg.includes("401")
+            ? "\n\nПодсказка: ключ не подходит к эндпоинту. Ключ sk- живёт на dashscope-эндпоинтах, sk-sp- — на token-plan."
+            : "";
+      setMessages(p => [...p, { role: "assistant", content: `⚠️ Ошибка запроса: ${msg}${hint}` }]);
       onToast("error", "Qwen: ошибка запроса");
     } finally { setBusy(false); }
   };
