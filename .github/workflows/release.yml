@@ -1,0 +1,138 @@
+name: Release UniversalCoder
+
+on:
+  push:
+    branches: [main]
+
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      new_version: ${{ steps.bump.outputs.new_version }}
+      should_build: ${{ steps.guard.outputs.should_build }}
+      changelog: ${{ steps.changelog.outputs.changelog }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Защита №1: пропускаем коммиты от ботов (на случай, если что-то запушит)
+      - name: Guard against self-triggering
+        id: guard
+        run: |
+          EMAIL=$(git log -1 --pretty=%ae)
+          MSG=$(git log -1 --pretty=%B)
+          echo "Author: $EMAIL | Msg: $MSG"
+          if [[ "$EMAIL" == *"github-actions"* ]] || [[ "$EMAIL" == "action@github.com" ]] || echo "$MSG" | grep -q "\[skip ci\]"; then
+            echo "should_build=false" >> $GITHUB_OUTPUT
+            echo "⏭️ Skipped (self-triggered)"
+          else
+            echo "should_build=true" >> $GITHUB_OUTPUT
+            echo "✅ Proceeding"
+          fi
+
+      # Защита №2: версия берётся из ТЕГА, а не из package.json
+      # Это значит: даже если бы был push, версия не изменилась бы в репо
+      - name: Compute next version from tags
+        id: bump
+        if: steps.guard.outputs.should_build == 'true'
+        run: |
+          LATEST=$(git tag --sort=-v:refname | head -n1 || echo "")
+          if [ -z "$LATEST" ]; then
+            CURRENT="0.1.0"
+          else
+            CURRENT="${LATEST#v}"
+          fi
+          echo "Latest tag: $LATEST | Current: $CURRENT"
+          
+          IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
+          MSG=$(git log -1 --pretty=%B)
+          
+          if echo "$MSG" | grep -qiE 'BREAKING|major'; then
+            MAJOR=$((MAJOR+1)); MINOR=0; PATCH=0
+          elif echo "$MSG" | grep -qiE 'feat|minor'; then
+            MINOR=$((MINOR+1)); PATCH=0
+          else
+            PATCH=$((PATCH+1))
+          fi
+          
+          NEW_VERSION="$MAJOR.$MINOR.$PATCH"
+          echo "new_version=$NEW_VERSION" >> $GITHUB_OUTPUT
+          echo "🏷️ Next version: $NEW_VERSION"
+
+      - name: Generate changelog
+        id: changelog
+        if: steps.guard.outputs.should_build == 'true'
+        run: |
+          LATEST=$(git tag --sort=-v:refname | head -n1 || echo "")
+          if [ -z "$LATEST" ]; then
+            CHANGELOG="Initial release"
+          else
+            CHANGELOG=$(git log "$LATEST"..HEAD --pretty=format:"- %s (%h)" --no-merges)
+          fi
+          [ -z "$CHANGELOG" ] && CHANGELOG="No changes since last release"
+          {
+            echo "changelog<<EOF"
+            echo "$CHANGELOG"
+            echo "EOF"
+          } >> $GITHUB_OUTPUT
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.should_build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: ['ubuntu-latest', 'windows-latest']
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # 🔑 Патчим версию ТОЛЬКО в памяти сборки — НЕ коммитим!
+      - name: Patch version in config files (memory only)
+        run: |
+          V=${{ needs.prepare.outputs.new_version }}
+          echo "Building UniversalCoder v$V"
+          node -e "const p=require('./package.json');p.version='$V';require('fs').writeFileSync('package.json',JSON.stringify(p,null,2));"
+          sed -i "s/^version = .*/version = \"$V\"/" src-tauri/Cargo.toml
+          node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json','utf8'));c.version='$V';fs.writeFileSync('src-tauri/tauri.conf.json',JSON.stringify(c,null,2));"
+          # Никаких git add / git commit / git push — точка!
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: 'npm'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-latest'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - run: npm install
+
+      - name: Build Tauri App
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: v__VERSION__
+          releaseName: "UniversalCoder v__VERSION__"
+          releaseBody: |
+            ## Changes in v__VERSION__
+            ${{ needs.prepare.outputs.changelog }}
+            ---
+            **UniversalCoder auto build** | Platform: ${{ matrix.platform }}
+          releaseDraft: false
+          prerelease: false
