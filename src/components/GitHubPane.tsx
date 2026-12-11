@@ -24,14 +24,16 @@ export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
   const [err, setErr] = useState<string | null>(null);
   const [synced, setSynced] = useState<string>("");
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (): Promise<boolean> => {
     setLoading(true);
     try {
       const r = await ghRuns(settings);
       setRuns(r); setErr(null);
       setSynced(new Date().toLocaleTimeString("ru-RU"));
+      return true;
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
+      return false;
     } finally { setLoading(false); }
   }, [settings]);
 
@@ -41,13 +43,19 @@ export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
     return () => clearInterval(t);
   }, [load, settings.pollSec]);
 
+  const manualRefresh = () => {
+    void load().then(ok =>
+      onToast(ok ? "success" : "error", ok ? "Список сборок обновлён" : "GitHub недоступен — проверьте сеть или токен")
+    );
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="pane-head">
         <span className="flex items-center gap-2"><Github size={15} className="text-[var(--blue)]" /> GitHub Actions</span>
         <div className="flex items-center gap-2">
           <span className="text-[10px] font-mono text-[var(--muted)]">{synced && `обновлено ${synced}`}</span>
-          <button className="mini-btn" onClick={() => void load()}><RefreshCw size={11} className={loading ? "animate-spin" : ""} /> Обновить</button>
+          <button className="mini-btn" onClick={manualRefresh}><RefreshCw size={11} className={loading ? "animate-spin" : ""} /> Обновить</button>
         </div>
       </div>
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
