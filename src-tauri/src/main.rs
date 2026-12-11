@@ -5,14 +5,97 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
-use tauri::{Emitter, Manager, State};
+use tauri::webview::WebviewBuilder;
+use tauri::{Emitter, LogicalPosition, LogicalSize, Manager, State, WebviewUrl};
 
 struct Procs(Mutex<HashMap<u32, std::process::Child>>);
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
 
+const BRIDGE: &str = r#"
+(function () {
+  if (window.__ucBridge) return;
+  window.__ucBridge = true;
+  const send = (text) => {
+    if (!text || !text.trim()) return;
+    try {
+      window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "qwenweb://code", payload: text });
+    } catch (e) { /* ipc unavailable */ }
+  };
+  const btn = document.createElement("button");
+  btn.textContent = "\u25B6 \u0412 \u0442\u0435\u0440\u043C\u0438\u043D\u0430\u043B";
+  btn.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:2147483647;display:none;padding:8px 14px;border-radius:10px;border:1px solid #3ddc84;background:#0b1020;color:#3ddc84;font:600 12px monospace;cursor:pointer;box-shadow:0 0 14px rgba(61,220,132,.45)";
+  btn.onclick = () => send(window.getSelection().toString());
+  document.addEventListener("selectionchange", () => {
+    const t = window.getSelection().toString();
+    btn.style.display = t && t.trim() ? "block" : "none";
+  });
+  document.documentElement.appendChild(btn);
+  const hook = () => {
+    document.querySelectorAll("pre").forEach((pre) => {
+      if (pre.__uc) return;
+      pre.__uc = true;
+      pre.style.position = "relative";
+      const b = document.createElement("button");
+      b.textContent = "\u25B6";
+      b.title = "\u041E\u0442\u043F\u0440\u0430\u0432\u0438\u0442\u044C \u0432 \u0442\u0435\u0440\u043C\u0438\u043D\u0430\u043B UniversalCoder";
+      b.style.cssText = "position:absolute;top:6px;right:6px;z-index:99999;padding:3px 8px;border-radius:6px;border:1px solid #3ddc84;background:rgba(11,16,32,.85);color:#3ddc84;font:600 11px monospace;cursor:pointer";
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const clone = pre.cloneNode(true);
+        clone.querySelectorAll("button").forEach((x) => x.remove());
+        send(clone.innerText);
+      };
+      pre.appendChild(b);
+    });
+  };
+  hook();
+  new MutationObserver(hook).observe(document.documentElement, { childList: true, subtree: true });
+})();
+"#;
+
 #[tauri::command]
 fn app_version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+fn qwen_web_open(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    let win = app.get_webview_window("main").ok_or("main window not found")?;
+    if let Some(wv) = app.get_webview("qwenweb") {
+        wv.set_position(LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+        wv.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+        return Ok(());
+    }
+    let url: tauri::Url = "https://chat.qwen.ai/".parse().map_err(|e| e.to_string())?;
+    let builder = WebviewBuilder::new("qwenweb", WebviewUrl::External(url)).initialization_script(BRIDGE);
+    win.add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(w, h))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn qwen_web_bounds(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+    if let Some(wv) = app.get_webview("qwenweb") {
+        wv.set_position(LogicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+        wv.set_size(LogicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn qwen_web_reload(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(wv) = app.get_webview("qwenweb") {
+        wv.eval("location.reload()").map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+fn qwen_web_close(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(wv) = app.get_webview("qwenweb") {
+        let _ = wv.close();
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -132,7 +215,16 @@ fn main() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(Procs(Mutex::new(HashMap::new())))
-        .invoke_handler(tauri::generate_handler![app_version, run_command, term_kill, open_external])
+        .invoke_handler(tauri::generate_handler![
+            app_version,
+            qwen_web_open,
+            qwen_web_bounds,
+            qwen_web_reload,
+            qwen_web_close,
+            run_command,
+            term_kill,
+            open_external
+        ])
         .run(tauri::generate_context!())
         .expect("error while running UniversalCoder");
 }

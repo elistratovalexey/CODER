@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Send, Play, Copy, Sparkles, Loader2, Trash2, FileDown } from "lucide-react";
+import { Send, Play, Copy, Sparkles, Loader2, Trash2, FileDown, Globe } from "lucide-react";
 import { effectiveModel, type Settings } from "../lib/settings";
 import type { ChatMsg, ToastFn } from "../lib/types";
 import { qwenChat } from "../lib/api";
@@ -11,6 +11,7 @@ interface Props {
   onRun: (cmd: string) => void;
   onToast: ToastFn;
   externalPrompt: { text: string; nonce: number } | null;
+  onOpenWeb: () => void;
 }
 
 const WELCOME = `Привет! Я **UniversalCoder AI** — твой пульт разработки.
@@ -58,7 +59,7 @@ function inline(text: string) {
   });
 }
 
-export default function ChatPane({ settings, density, onRun, onToast, externalPrompt }: Props) {
+export default function ChatPane({ settings, density, onRun, onToast, externalPrompt, onOpenWeb }: Props) {
   const [messages, setMessages] = useState<ChatMsg[]>(loadChat);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -126,6 +127,7 @@ export default function ChatPane({ settings, density, onRun, onToast, externalPr
         <span className="flex items-center gap-2"><Sparkles size={15} className="text-[var(--magenta)]" /> Qwen Assistant</span>
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] text-[var(--muted)] font-mono">{effectiveModel(settings)}</span>
+          <button className="mini-btn mini-btn-run" title="Проекты chat.qwen.ai" onClick={onOpenWeb}><Globe size={11} /> Проекты</button>
           <button className="mini-btn" title="Экспорт диалога" onClick={() => void exportChat()}><FileDown size={11} /></button>
           <button className="mini-btn mini-btn-stop" title="Очистить чат" onClick={clearChat}><Trash2 size={11} /></button>
         </div>
