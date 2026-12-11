@@ -71,7 +71,9 @@ fn run_command(
     let app3 = app.clone();
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_millis(120));
-        let mut map = app3.state::<Procs>().0.lock().unwrap();
+        // FIX E0716: привязываем State к переменной, чтобы он жил дольше guard'а
+        let procs = app3.state::<Procs>();
+        let mut map = procs.0.lock().unwrap();
         match map.get_mut(&id) {
             Some(ch) => match ch.try_wait() {
                 Ok(Some(status)) => {
