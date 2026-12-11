@@ -123,7 +123,7 @@ fn qwen_web_cookies(app: tauri::AppHandle, header: String) -> Result<usize, Stri
                 if let Some(cm) = ctx.cookie_manager() {
                     for (name, value) in &pairs {
                         for domain in [".qwen.ai", "chat.qwen.ai"] {
-                            let cookie = webkit2gtk::soup3::Cookie::new(domain, name, value, "/", -1);
+                            let cookie = soup3::Cookie::new(domain, name, value, "/", -1);
                             cookie.set_secure(true);
                             cookie.set_http_only(true);
                             cm.add_cookie(&cookie, None::<&webkit2gtk::gio::Cancellable>, |_| {});

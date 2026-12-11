@@ -21,3 +21,4 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
 webkit2gtk = "2"
+soup3 = "0.5"
