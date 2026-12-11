@@ -117,19 +117,16 @@ fn qwen_web_cookies(app: tauri::AppHandle, header: String) -> Result<usize, Stri
     {
         let count = pairs.len();
         wv.with_webview(move |platform| {
-            use webkit2gtk::glib::translate::from_glib_none;
-            unsafe {
-                let webkit: webkit2gtk::WebView =
-                    from_glib_none(platform.inner() as *mut webkit2gtk::ffi::WebKitWebView);
-                if let Some(ctx) = webkit.web_context() {
-                    if let Some(cm) = ctx.cookie_manager() {
-                        for (name, value) in &pairs {
-                            for domain in [".qwen.ai", "chat.qwen.ai"] {
-                                let cookie = webkit2gtk::soup::Cookie::new(domain, name, value, "/", -1);
-                                cookie.set_secure(true);
-                                cookie.set_http_only(true);
-                                cm.add_cookie(&cookie, None::<&webkit2gtk::gio::Cancellable>, |_| {});
-                            }
+            use webkit2gtk::{CookieManagerExt, WebContextExt, WebViewExt};
+            let webkit = platform.inner();
+            if let Some(ctx) = webkit.web_context() {
+                if let Some(cm) = ctx.cookie_manager() {
+                    for (name, value) in &pairs {
+                        for domain in [".qwen.ai", "chat.qwen.ai"] {
+                            let cookie = webkit2gtk::soup3::Cookie::new(domain, name, value, "/", -1);
+                            cookie.set_secure(true);
+                            cookie.set_http_only(true);
+                            cm.add_cookie(&cookie, None::<&webkit2gtk::gio::Cancellable>, |_| {});
                         }
                     }
                 }
