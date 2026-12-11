@@ -1,6 +1,9 @@
 export interface Settings {
   apiKey: string; baseUrl: string; model: string; repo: string;
   ghToken: string; pollSec: number; fontSize: number; cwd: string;
+  customEndpoint: string; customModel: string;
+  glow: boolean; grain: boolean; aurora: number; hue: number;
+  density: "comfortable" | "compact";
 }
 export const DEFAULTS: Settings = {
   apiKey: "",
@@ -10,7 +13,14 @@ export const DEFAULTS: Settings = {
   ghToken: "",
   pollSec: 60,
   fontSize: 14,
-  cwd: ""
+  cwd: "",
+  customEndpoint: "",
+  customModel: "",
+  glow: true,
+  grain: true,
+  aurora: 35,
+  hue: 0,
+  density: "comfortable"
 };
 export function loadSettings(): Settings {
   try {
@@ -22,3 +32,5 @@ export function loadSettings(): Settings {
 export function saveSettings(s: Settings) {
   localStorage.setItem("uc-settings", JSON.stringify(s));
 }
+export const effectiveBase = (s: Settings) => s.customEndpoint.trim() || s.baseUrl;
+export const effectiveModel = (s: Settings) => s.customModel.trim() || s.model;

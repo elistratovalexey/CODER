@@ -44,24 +44,24 @@ export default function SettingsDrawer({ open, settings, onChange, onClose, onSa
             </select>
           </label>
           <label className="block space-y-1">
+            <span className="lbl">Свой эндпоинт (OpenRouter / Ollama / другой)</span>
+            <input className="field font-mono" value={settings.customEndpoint} onChange={e => onChange({ customEndpoint: e.target.value })} placeholder="https://openrouter.ai/api/v1 или http://localhost:11434/v1" />
+          </label>
+          <label className="block space-y-1">
+            <span className="lbl">Своя модель (переопределяет список)</span>
+            <input className="field font-mono" value={settings.customModel} onChange={e => onChange({ customModel: e.target.value })} placeholder="qwen/qwen3-coder:free или qwen2.5-coder:7b" />
+          </label>
+          <label className="block space-y-1">
             <span className="lbl">Репозиторий GitHub</span>
             <input className="field font-mono" value={settings.repo} onChange={e => onChange({ repo: e.target.value })} placeholder="owner/repo" />
           </label>
           <label className="block space-y-1">
-            <span className="lbl">GitHub-токен (необязательно, снимает лимит запросов)</span>
+            <span className="lbl">GitHub-токен (нужен для «Запустить сборку» и снятия лимитов)</span>
             <input type="password" className="field font-mono" value={settings.ghToken} onChange={e => onChange({ ghToken: e.target.value })} placeholder="ghp_…" />
           </label>
           <label className="block space-y-1">
             <span className="lbl">Рабочая папка терминала</span>
             <input className="field font-mono" value={settings.cwd} onChange={e => onChange({ cwd: e.target.value })} placeholder="/home/elistratov/Basa_project/CODER" />
-          </label>
-          <label className="block space-y-1">
-            <span className="lbl">Интервал опроса GitHub: {settings.pollSec} с</span>
-            <input type="range" min={15} max={300} step={5} className="range" value={settings.pollSec} onChange={e => onChange({ pollSec: Number(e.target.value) })} />
-          </label>
-          <label className="block space-y-1">
-            <span className="lbl">Размер шрифта терминала: {settings.fontSize}px</span>
-            <input type="range" min={11} max={22} step={1} className="range" value={settings.fontSize} onChange={e => onChange({ fontSize: Number(e.target.value) })} />
           </label>
         </div>
         <div className="flex gap-2 border-t border-[var(--line)] p-4">

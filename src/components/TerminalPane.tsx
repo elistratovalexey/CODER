@@ -3,15 +3,16 @@ import { Terminal } from "xterm";
 import { FitAddon } from "xterm-addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Terminal as TermIcon, Square, Eraser, CornerDownLeft } from "lucide-react";
+import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy } from "lucide-react";
 import "xterm/css/xterm.css";
-import type { ToastKind } from "../lib/types";
+import type { ToastFn } from "../lib/types";
+import { copyText } from "../lib/clipboard";
 
 interface Props {
   fontSize: number;
   cwd: string;
   pendingCmd: { cmd: string; nonce: number } | null;
-  onToast: (kind: ToastKind, text: string) => void;
+  onToast: ToastFn;
 }
 
 export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast }: Props) {
@@ -88,6 +89,14 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast }: Pro
     catch { onToast("error", "Не удалось остановить процесс"); }
   };
 
+  const copyLog = async () => {
+    const t = termRef.current; if (!t) return;
+    const buf = t.buffer.active;
+    const lines: string[] = [];
+    for (let i = 0; i < buf.length; i++) lines.push(buf.getLine(i)?.translateToString(true) ?? "");
+    onToast((await copyText(lines.join("\n").replace(/\n+$/, ""))) ? "success" : "error", "Лог терминала скопирован");
+  };
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="pane-head">
@@ -96,6 +105,7 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast }: Pro
           {activeId !== null && (
             <button className="mini-btn mini-btn-stop" onClick={() => void stop()}><Square size={11} /> Стоп</button>
           )}
+          <button className="mini-btn" onClick={() => void copyLog()}><Copy size={11} /> Лог</button>
           <button className="mini-btn" onClick={() => termRef.current?.clear()}><Eraser size={11} /> Очистить</button>
           <span className="text-[10px] font-mono text-[var(--muted)] truncate max-w-[220px]">{cwd || "~"}</span>
         </div>

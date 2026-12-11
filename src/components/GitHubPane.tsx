@@ -1,14 +1,25 @@
 import { useCallback, useEffect, useState } from "react";
-import { Github, RefreshCw, ExternalLink, Bug, CheckCircle2, XCircle, Clock, Loader2 } from "lucide-react";
+import { Github, RefreshCw, ExternalLink, Bug, CheckCircle2, XCircle, Clock, Loader2, Search, ArrowUpDown, Play, X } from "lucide-react";
 import type { Settings } from "../lib/settings";
-import type { Run, ToastKind } from "../lib/types";
-import { ghRuns, relTime } from "../lib/api";
+import type { Run, Job, ToastFn } from "../lib/types";
+import { ghRuns, ghJobs, ghDispatch, relTime, fmtDur } from "../lib/api";
 import { invoke } from "@tauri-apps/api/core";
 
 interface Props {
   settings: Settings;
-  onToast: (kind: ToastKind, text: string) => void;
+  onToast: ToastFn;
   onDiagnose: (run: Run) => void;
+}
+
+type StatusFilter = "all" | "success" | "failure" | "running";
+const VIEW_KEY = "uc-gh-view";
+
+function loadView(): { q: string; filter: StatusFilter; desc: boolean } {
+  try {
+    const raw = localStorage.getItem(VIEW_KEY);
+    if (raw) return { q: "", filter: "all", desc: true, ...JSON.parse(raw) };
+  } catch { /* ignore */ }
+  return { q: "", filter: "all", desc: true };
 }
 
 function statusMeta(r: Run) {
@@ -18,11 +29,26 @@ function statusMeta(r: Run) {
   return { cls: "badge-warn", icon: <Clock size={12} />, label: r.conclusion ?? "—" };
 }
 
+function stepIcon(st: { status: string; conclusion: string | null }) {
+  if (st.status !== "completed") return <Loader2 size={12} className="animate-spin text-[var(--amber)]" />;
+  if (st.conclusion === "success") return <CheckCircle2 size={12} className="text-[var(--green)]" />;
+  if (st.conclusion === "failure") return <XCircle size={12} className="text-[var(--red)]" />;
+  return <Clock size={12} className="text-[var(--muted)]" />;
+}
+
 export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
   const [runs, setRuns] = useState<Run[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
-  const [synced, setSynced] = useState<string>("");
+  const [synced, setSynced] = useState("");
+  const [view, setView] = useState(loadView);
+  const [selected, setSelected] = useState<Run | null>(null);
+  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobsLoading, setJobsLoading] = useState(false);
+
+  useEffect(() => {
+    try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch { /* ignore */ }
+  }, [view]);
 
   const load = useCallback(async (): Promise<boolean> => {
     setLoading(true);
@@ -43,34 +69,76 @@ export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
     return () => clearInterval(t);
   }, [load, settings.pollSec]);
 
+  useEffect(() => {
+    if (!selected) return;
+    setJobsLoading(true);
+    ghJobs(settings, selected.id)
+      .then(setJobs)
+      .catch(() => setJobs([]))
+      .finally(() => setJobsLoading(false));
+  }, [selected, settings]);
+
   const manualRefresh = () => {
-    void load().then(ok =>
-      onToast(ok ? "success" : "error", ok ? "Список сборок обновлён" : "GitHub недоступен — проверьте сеть или токен")
-    );
+    void load().then(ok => onToast(ok ? "success" : "error", ok ? "Список сборок обновлён" : "GitHub недоступен — проверьте сеть или токен"));
   };
+
+  const dispatch = async () => {
+    if (!settings.ghToken) { onToast("warn", "Для запуска сборки нужен GitHub-токен в настройках"); return; }
+    try {
+      await ghDispatch(settings);
+      onToast("success", "Сборка запущена — статус появится через несколько секунд");
+      setTimeout(() => void load(), 4000);
+    } catch (e) {
+      onToast("error", `Запуск не удался: ${e instanceof Error ? e.message : e}`);
+    }
+  };
+
+  const filtered = runs
+    .filter(r => view.filter === "all" ? true : view.filter === "running" ? r.status !== "completed" : r.conclusion === view.filter)
+    .filter(r => !view.q.trim() || `${r.display_title} ${r.name} ${r.head_branch} ${r.head_sha}`.toLowerCase().includes(view.q.trim().toLowerCase()))
+    .sort((a, b) => view.desc ? b.id - a.id : a.id - b.id);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="pane-head">
         <span className="flex items-center gap-2"><Github size={15} className="text-[var(--blue)]" /> GitHub Actions</span>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
           <span className="text-[10px] font-mono text-[var(--muted)]">{synced && `обновлено ${synced}`}</span>
-          <button className="mini-btn" onClick={manualRefresh}><RefreshCw size={11} className={loading ? "animate-spin" : ""} /> Обновить</button>
+          <button className="mini-btn mini-btn-run" onClick={() => void dispatch()}><Play size={11} /> Запустить сборку</button>
+          <button className="mini-btn" onClick={manualRefresh}><RefreshCw size={11} className={loading ? "animate-spin" : ""} /></button>
         </div>
       </div>
+
+      <div className="filterbar">
+        <div className="relative flex-1 min-w-[120px]">
+          <Search size={12} className="absolute left-2 top-1/2 -translate-y-1/2 text-[var(--muted)]" />
+          <input className="field field-xs pl-7" placeholder="поиск: коммит, ветка, sha…" value={view.q} onChange={e => setView(v => ({ ...v, q: e.target.value }))} />
+        </div>
+        <select className="field field-xs w-auto" value={view.filter} onChange={e => setView(v => ({ ...v, filter: e.target.value as StatusFilter }))}>
+          <option value="all">все</option>
+          <option value="success">успех</option>
+          <option value="failure">ошибки</option>
+          <option value="running">в работе</option>
+        </select>
+        <button className="mini-btn" title="Порядок сортировки" onClick={() => setView(v => ({ ...v, desc: !v.desc }))}>
+          <ArrowUpDown size={11} /> {view.desc ? "новые" : "старые"}
+        </button>
+        <span className="text-[10px] font-mono text-[var(--muted)]">{filtered.length}/{runs.length}</span>
+      </div>
+
       <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2">
         {err && (
           <div className="rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 p-3 text-[12px] text-[var(--red)]">
             GitHub недоступен: {err}. Проверьте сеть или лимит запросов (добавьте GH-токен в настройках).
           </div>
         )}
-        {!err && runs.length === 0 && !loading && (
-          <div className="text-[12px] text-[var(--muted)] p-3">Запусков пока нет — сделайте пуш в main.</div>
+        {!err && filtered.length === 0 && !loading && (
+          <div className="text-[12px] text-[var(--muted)] p-3">Ничего не найдено — измените фильтр или сделайте пуш в main.</div>
         )}
-        {runs.map(r => {
+        {filtered.map(r => {
           const m = statusMeta(r);
           return (
-            <div key={r.id} className={`run-card ${r.conclusion === "failure" ? "run-fail" : r.conclusion === "success" ? "run-ok" : "run-live"}`}>
+            <div key={r.id} className={`run-card cursor-pointer ${r.conclusion === "failure" ? "run-fail" : r.conclusion === "success" ? "run-ok" : "run-live"}`} onClick={() => setSelected(r)}>
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
                   <div className="truncate text-[13px] font-semibold text-[var(--text)]">#{r.run_number} · {r.display_title || r.name}</div>
@@ -82,8 +150,9 @@ export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
                 </div>
                 <span className={`badge ${m.cls}`}>{m.icon} {m.label}</span>
               </div>
-              <div className="mt-2 flex gap-1.5">
+              <div className="mt-2 flex gap-1.5" onClick={e => e.stopPropagation()}>
                 <button className="mini-btn" onClick={() => void invoke("open_external", { url: r.html_url })}><ExternalLink size={11} /> Открыть</button>
+                <button className="mini-btn" onClick={() => setSelected(r)}><Search size={11} /> Шаги</button>
                 {r.conclusion === "failure" && (
                   <button className="mini-btn mini-btn-diag" onClick={() => onDiagnose(r)}><Bug size={11} /> Диагностика с Qwen</button>
                 )}
@@ -92,6 +161,50 @@ export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
           );
         })}
       </div>
+
+      {selected && (
+        <>
+          <div className="scrim scrim-open" onClick={() => setSelected(null)} />
+          <aside className="drawer drawer-open" style={{ width: 440 }}>
+            <div className="flex items-center justify-between border-b border-[var(--line)] p-4">
+              <span className="font-bold text-[var(--text)] text-[13px]">#{selected.run_number} · {selected.display_title || selected.name}</span>
+              <button className="mini-btn" onClick={() => setSelected(null)}><X size={13} /></button>
+            </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+              <div className="flex gap-1.5 flex-wrap">
+                <span className={`badge ${statusMeta(selected).cls}`}>{statusMeta(selected).icon} {statusMeta(selected).label}</span>
+                <span className="chip-static font-mono">{selected.head_branch}</span>
+                <span className="chip-static font-mono">{selected.head_sha.slice(0, 7)}</span>
+              </div>
+              {jobsLoading && <div className="flex items-center gap-2 text-[12px] text-[var(--muted)]"><Loader2 size={14} className="animate-spin" /> Загружаю шаги…</div>}
+              {!jobsLoading && jobs.length === 0 && <div className="text-[12px] text-[var(--muted)]">Шаги недоступны (нужен токен или запуск ещё не начался).</div>}
+              {jobs.map(j => (
+                <div key={j.id} className="job-row">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[12px] font-semibold text-[var(--text)] truncate">{j.name}</span>
+                    <span className={`badge ${j.conclusion === "success" ? "badge-ok" : j.conclusion === "failure" ? "badge-fail" : "badge-run"}`}>{j.conclusion ?? j.status}</span>
+                  </div>
+                  <div className="mt-2 space-y-1">
+                    {(j.steps ?? []).map(st => (
+                      <div key={st.number} className="step-row">
+                        {stepIcon(st)}
+                        <span className="flex-1 truncate text-[11px] text-[var(--muted)]">{st.name}</span>
+                        <span className="text-[10px] font-mono text-[var(--muted)]">{fmtDur(st.started_at, st.completed_at)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+            <div className="flex gap-2 border-t border-[var(--line)] p-4">
+              <button className="btn flex-1" onClick={() => void invoke("open_external", { url: selected.html_url })}><ExternalLink size={14} /> В браузере</button>
+              {selected.conclusion === "failure" && (
+                <button className="btn btn-primary flex-1" onClick={() => { onDiagnose(selected); setSelected(null); }}><Bug size={14} /> Диагностика</button>
+              )}
+            </div>
+          </aside>
+        </>
+      )}
     </div>
   );
 }

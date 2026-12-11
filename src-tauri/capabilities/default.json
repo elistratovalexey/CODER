@@ -8,10 +8,9 @@
     {
       "identifier": "http:default",
       "allow": [
-        { "url": "https://dashscope.aliyuncs.com/*" },
-        { "url": "https://dashscope-intl.aliyuncs.com/*" },
-        { "url": "https://api.github.com/*" },
-        { "url": "https://github.com/*" }
+        { "url": "https://*/*" },
+        { "url": "http://localhost/*" },
+        { "url": "http://127.0.0.1/*" }
       ]
     }
   ]

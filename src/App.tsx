@@ -5,9 +5,10 @@ import ChatPane from "./components/ChatPane";
 import TerminalPane from "./components/TerminalPane";
 import GitHubPane from "./components/GitHubPane";
 import SettingsDrawer from "./components/SettingsDrawer";
+import ControlStrip from "./components/ControlStrip";
 import { loadSettings, saveSettings, type Settings } from "./lib/settings";
 import { ghLatestRelease, ghFailedStep, cmpVersion } from "./lib/api";
-import type { Release, Run, Toast, ToastKind } from "./lib/types";
+import type { Release, Run, Toast, ToastKind, ToastAction } from "./lib/types";
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
@@ -23,10 +24,10 @@ export default function App() {
   const mainRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ axis: "x" | "y"; start: number; base: number } | null>(null);
 
-  const toast = (kind: ToastKind, text: string) => {
+  const toast = (kind: ToastKind, text: string, action?: ToastAction) => {
     const id = Date.now() + Math.random();
-    setToasts(t => [...t, { id, kind, text }]);
-    setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), 4200);
+    setToasts(t => [...t, { id, kind, text, action }]);
+    setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), action ? 7000 : 4200);
   };
 
   useEffect(() => { invoke<string>("app_version").then(setVersion).catch(() => {}); }, []);
@@ -66,7 +67,7 @@ export default function App() {
 
   const runInTerminal = (cmd: string) => {
     setPendingCmd({ cmd, nonce: Date.now() });
-    toast("info", `Команда отправлена в терминал`);
+    toast("info", "Команда отправлена в терминал");
   };
 
   const diagnose = async (run: Run) => {
@@ -88,9 +89,11 @@ export default function App() {
     k === "success" ? <CheckCircle2 size={15} /> : k === "error" ? <XCircle size={15} /> : k === "warn" ? <AlertTriangle size={15} /> : <Info size={15} />;
 
   return (
-    <div className="relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)]">
-      <div className="aurora aurora-a" /><div className="aurora aurora-b" /><div className="aurora aurora-c" />
-      <div className="grain" />
+    <div className={`relative flex h-screen w-screen flex-col overflow-hidden bg-[var(--bg)] text-[var(--text)] ${settings.glow ? "" : "no-glow"}`}>
+      <div className="aurora-wrap" style={{ opacity: settings.aurora / 100, filter: `hue-rotate(${settings.hue}deg)` }}>
+        <div className="aurora aurora-a" /><div className="aurora aurora-b" /><div className="aurora aurora-c" />
+      </div>
+      {settings.grain && <div className="grain" />}
 
       <header className="relative z-10 flex h-14 shrink-0 items-center gap-3 border-b border-[var(--line)] bg-[var(--surface)]/80 px-4 backdrop-blur">
         <svg width="26" height="26" viewBox="0 0 26 26" fill="none">
@@ -111,6 +114,8 @@ export default function App() {
         <button className="btn" onClick={() => setDrawer(true)}><SettingsIcon size={14} /> Настройки</button>
       </header>
 
+      <ControlStrip settings={settings} onChange={patch} onToast={toast} onResetLayout={() => { setSplitX(46); setSplitY(52); }} />
+
       {update && (
         <div className="relative z-10 flex items-center gap-3 border-b border-[var(--amber)]/40 bg-gradient-to-r from-[var(--amber)]/15 via-[var(--magenta)]/10 to-[var(--blue)]/15 px-4 py-2">
           <Download size={15} className="text-[var(--amber)]" />
@@ -125,7 +130,7 @@ export default function App() {
 
       <div ref={mainRef} className="relative z-10 flex min-h-0 flex-1">
         <section className="min-w-0 min-h-0 border-r border-[var(--line)] bg-[var(--surface)]/60" style={{ width: `${splitX}%` }}>
-          <ChatPane settings={settings} onRun={runInTerminal} onToast={toast} externalPrompt={externalPrompt} />
+          <ChatPane settings={settings} density={settings.density} onRun={runInTerminal} onToast={toast} externalPrompt={externalPrompt} />
         </section>
         <div className="splitter splitter-x" onPointerDown={startDrag("x")} />
         <section className="flex min-w-0 min-h-0 flex-1 flex-col">
@@ -141,7 +146,7 @@ export default function App() {
 
       <footer className="relative z-10 flex h-8 shrink-0 items-center gap-4 border-t border-[var(--line)] bg-[var(--surface)]/80 px-4 text-[10px] font-mono text-[var(--muted)]">
         <span>cwd: {settings.cwd || "~"}</span>
-        <span>model: {settings.model}</span>
+        <span>model: {settings.customModel || settings.model}</span>
         <span>repo: {settings.repo}</span>
         <span className="flex-1" />
         <span>poll: {settings.pollSec}s</span>
@@ -151,7 +156,10 @@ export default function App() {
 
       <div className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2">
         {toasts.map(t => (
-          <div key={t.id} className={`toast toast-${t.kind}`}>{toastIcon(t.kind)}<span>{t.text}</span></div>
+          <div key={t.id} className={`toast toast-${t.kind}`}>
+            {toastIcon(t.kind)}<span className="flex-1">{t.text}</span>
+            {t.action && <button className="mini-btn" onClick={() => { t.action?.run(); setToasts(x => x.filter(y => y.id !== t.id)); }}>{t.action.label}</button>}
+          </div>
         ))}
       </div>
     </div>

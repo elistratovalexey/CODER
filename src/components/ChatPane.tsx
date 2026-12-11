@@ -1,25 +1,40 @@
 import { useEffect, useRef, useState } from "react";
-import { Send, Play, Copy, Sparkles, Loader2 } from "lucide-react";
-import type { Settings } from "../lib/settings";
-import type { ChatMsg, ToastKind } from "../lib/types";
+import { Send, Play, Copy, Sparkles, Loader2, Trash2, FileDown } from "lucide-react";
+import { effectiveModel, type Settings } from "../lib/settings";
+import type { ChatMsg, ToastFn } from "../lib/types";
 import { qwenChat } from "../lib/api";
+import { copyText } from "../lib/clipboard";
 
 interface Props {
   settings: Settings;
+  density: Settings["density"];
   onRun: (cmd: string) => void;
-  onToast: (kind: ToastKind, text: string) => void;
+  onToast: ToastFn;
   externalPrompt: { text: string; nonce: number } | null;
 }
 
 const WELCOME = `Привет! Я **UniversalCoder AI** — твой пульт разработки.
 
-Слева я пишу код и команды, справа сверху они исполняются в живом терминале, справа снизу — статус сборок GitHub Actions.
+Слева я пишу код и команды, справа сверху они исполняются в живом терминале, справа снизу — статус сборок GitHub Actions с поиском, фильтром и разбором падений.
 
 Попробуй прямо сейчас — выполни безопасную команду:
 \`\`\`bash
 git status
 \`\`\`
-Или спроси меня: «покажи последние коммиты».`;
+Или спроси: «покажи последние коммиты». История чата сохраняется между запусками.`;
+
+const CHAT_KEY = "uc-chat-v1";
+
+function loadChat(): ChatMsg[] {
+  try {
+    const raw = localStorage.getItem(CHAT_KEY);
+    if (raw) {
+      const arr = JSON.parse(raw) as ChatMsg[];
+      if (Array.isArray(arr) && arr.length) return arr;
+    }
+  } catch { /* ignore */ }
+  return [{ role: "assistant", content: WELCOME }];
+}
 
 function parseContent(content: string) {
   const parts: { type: "text" | "code"; lang: string; body: string }[] = [];
@@ -35,22 +50,24 @@ function parseContent(content: string) {
   return parts;
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try { await navigator.clipboard.writeText(text); return true; } catch { /* fallback below */ }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text; document.body.appendChild(ta); ta.select();
-    const ok = document.execCommand("copy"); document.body.removeChild(ta); return ok;
-  } catch { return false; }
+function inline(text: string) {
+  return text.split(/(\*\*[^*]+\*\*|`[^`]+`)/g).map((seg, i) => {
+    if (seg.startsWith("**") && seg.endsWith("**")) return <strong key={i}>{seg.slice(2, -2)}</strong>;
+    if (seg.startsWith("`") && seg.endsWith("`")) return <code key={i} className="inline-code">{seg.slice(1, -1)}</code>;
+    return <span key={i}>{seg}</span>;
+  });
 }
 
-export default function ChatPane({ settings, onRun, onToast, externalPrompt }: Props) {
-  const [messages, setMessages] = useState<ChatMsg[]>([{ role: "assistant", content: WELCOME }]);
+export default function ChatPane({ settings, density, onRun, onToast, externalPrompt }: Props) {
+  const [messages, setMessages] = useState<ChatMsg[]>(loadChat);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef(messages);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
+  useEffect(() => {
+    try { localStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-120))); } catch { /* ignore */ }
+  }, [messages]);
   useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [messages, busy]);
 
   const send = async (text: string) => {
@@ -82,27 +99,50 @@ export default function ChatPane({ settings, onRun, onToast, externalPrompt }: P
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalPrompt?.nonce]);
 
-  const chips = ["git status", "git log --oneline -5", "ls -la"];
+  const clearChat = () => {
+    const prev = messagesRef.current;
+    setMessages([{ role: "assistant", content: WELCOME }]);
+    onToast("warn", "Чат очищен", { label: "Вернуть", run: () => setMessages(prev) });
+  };
+
+  const exportChat = async () => {
+    const md = messages.map(m => `## ${m.role === "user" ? "Вы" : "UniversalCoder"}\n\n${m.content}`).join("\n\n---\n\n");
+    onToast((await copyText(md)) ? "success" : "error", "Диалог скопирован как Markdown");
+  };
+
+  const cmdChips = ["git status", "git log --oneline -5", "ls -la"];
+  const compact = density === "compact";
 
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="pane-head">
         <span className="flex items-center gap-2"><Sparkles size={15} className="text-[var(--magenta)]" /> Qwen Assistant</span>
-        <span className="text-[11px] text-[var(--muted)] font-mono">{settings.model}</span>
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-[var(--muted)] font-mono">{effectiveModel(settings)}</span>
+          <button className="mini-btn" title="Экспорт диалога" onClick={() => void exportChat()}><FileDown size={11} /></button>
+          <button className="mini-btn mini-btn-stop" title="Очистить чат" onClick={clearChat}><Trash2 size={11} /></button>
+        </div>
       </div>
 
       <div ref={scrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-4 space-y-4">
         {messages.map((m, i) => (
-          <div key={i} className={`msg ${m.role === "user" ? "msg-user" : "msg-ai"}`}>
+          <div key={i} className={`msg group relative ${m.role === "user" ? "msg-user" : "msg-ai"} ${compact ? "msg-compact" : ""}`}>
+            {m.role === "assistant" && (
+              <button
+                className="absolute right-2 top-2 mini-btn opacity-0 group-hover:opacity-100 transition"
+                title="Копировать ответ"
+                onClick={() => void copyText(m.content).then(ok => onToast(ok ? "success" : "error", "Ответ скопирован"))}
+              ><Copy size={11} /></button>
+            )}
             {parseContent(m.content).map((p, pi) =>
               p.type === "text" ? (
-                <div key={pi} className="whitespace-pre-wrap text-[13px] leading-relaxed">{p.body}</div>
+                <div key={pi} className="whitespace-pre-wrap text-[13px] leading-relaxed">{inline(p.body)}</div>
               ) : (
                 <div key={pi} className="code-card">
                   <div className="code-card-head">
                     <span className="font-mono text-[10px] uppercase tracking-widest text-[var(--cyan)]">{p.lang}</span>
                     <div className="flex gap-1.5">
-                      <button className="mini-btn" onClick={async () => onToast((await copyText(p.body)) ? "success" : "error", "Скопировано в буфер")}>
+                      <button className="mini-btn" onClick={() => void copyText(p.body).then(ok => onToast(ok ? "success" : "error", "Скопировано в буфер"))}>
                         <Copy size={11} /> Копировать
                       </button>
                       <button className="mini-btn mini-btn-run" onClick={() => onRun(p.body)}>
@@ -126,9 +166,12 @@ export default function ChatPane({ settings, onRun, onToast, externalPrompt }: P
 
       <div className="border-t border-[var(--line)] p-3 space-y-2">
         <div className="flex gap-1.5 flex-wrap">
-          {chips.map(c => (
+          {cmdChips.map(c => (
             <button key={c} className="chip" onClick={() => onRun(c)}><Play size={10} /> {c}</button>
           ))}
+          <button className="chip chip-prompt" onClick={() => void send("Предложи bash-команду, чтобы посмотреть размер папки проекта и топ-10 больших файлов.")}>
+            <Sparkles size={10} /> спросить про размер папки
+          </button>
         </div>
         <div className="flex gap-2">
           <textarea
