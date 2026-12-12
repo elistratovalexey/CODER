@@ -20,14 +20,21 @@ jobs:
         with:
           github-token: "${{ secrets.GITHUB_TOKEN }}"
 
-      - name: Wait for checks and merge (patch/minor)
+      - name: Wait for checks
+        id: checks
         if: steps.meta.outputs.update-type == 'version-update:semver-patch' || steps.meta.outputs.update-type == 'version-update:semver-minor'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.html_url }}
-        run: |
-          gh pr checks "$PR" --watch --fail-fast
-          gh pr merge "$PR" --squash --delete-branch
+        run: gh pr checks "$PR" --watch --fail-fast
+
+      - name: Merge when green
+        if: steps.checks.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge "$PR" --squash --delete-branch
 
       - name: Major update needs human
         if: steps.meta.outputs.update-type == 'version-update:semver-major'

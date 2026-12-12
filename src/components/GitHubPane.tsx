@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Github, RefreshCw, ExternalLink, Bug, CheckCircle2, XCircle, Clock, Loader2, Search, ArrowUpDown, Play, X, Rocket } from "lucide-react";
 import type { Settings } from "../lib/settings";
 import type { Run, Job, ToastFn } from "../lib/types";
