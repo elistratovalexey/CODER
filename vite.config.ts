@@ -14,7 +14,7 @@ export default defineConfig({
       output: {
         manualChunks: {
           react: ["react", "react-dom"],
-          xterm: ["xterm", "xterm-addon-fit"],
+          xterm: ["@xterm/xterm", "@xterm/addon-fit"],
           icons: ["lucide-react"]
         }
       }
