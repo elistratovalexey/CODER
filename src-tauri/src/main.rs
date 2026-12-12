@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
@@ -335,7 +335,7 @@ mod qwenwin {
     }
 
     pub fn cookies(app: &tauri::AppHandle, header: String) -> Result<usize, String> {
-        let _ = (app, pairs);
+        let _ = (app, header);
         Err("Импорт сессии доступен на Ubuntu. На Windows используйте API-чат или браузер.".into())
     }
 }
@@ -543,7 +543,7 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
 }
 
 #[cfg(target_os = "linux")]
-use std::io::Write;
+use std::io::{Read, Write};
 
 fn main() {
     tauri::Builder::default()
