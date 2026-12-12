@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { fetch as tFetch } from "@tauri-apps/plugin-http";
 import { listen, emit } from "@tauri-apps/api/event";
-import { Settings as SettingsIcon, RefreshCw, Download, X, CheckCircle2, AlertTriangle, XCircle, Info, Bot, CircleStop, Loader2 } from "lucide-react";
+import { Settings as SettingsIcon, RefreshCw, Download, X, CheckCircle2, AlertTriangle, XCircle, Info, Bot, Square, Loader2 } from "lucide-react";
 import ChatPane from "./components/ChatPane";
 import TerminalPane from "./components/TerminalPane";
 import GitHubPane from "./components/GitHubPane";
@@ -14,7 +14,7 @@ import ContextDrawer from "./components/ContextDrawer";
 import { dangerReason } from "./lib/safety";
 import QwenWebPane from "./components/QwenWebPane";
 import { loadSettings, saveSettings, type Settings } from "./lib/settings";
-import { ghLatestRelease, ghFailedStep, cmpVersion } from "./lib/api";
+import { ghLatestRelease, ghFailedJob, ghJobLogs, ghAnnotations, ghRuns, qwenChat, extractErrors, cmpVersion, type Annotation } from "./lib/api";
 import type { Release, Run, Toast, ToastKind, ToastAction, ContextFile } from "./lib/types";
 
 export default function App() {
@@ -338,7 +338,7 @@ export default function App() {
           <span className="chip-static font-mono">итерация {apIter}/{settings.autopilotMax}</span>
           {apBusy && <Loader2 size={13} className="animate-spin text-[var(--cyan)]" />}
           <div className="flex-1" />
-          <button className="mini-btn mini-btn-stop" onClick={() => { setApEnabled(false); setApPhase("выключен"); }}><CircleStop size={11} /> Стоп</button>
+          <button className="mini-btn mini-btn-stop" onClick={() => { setApEnabled(false); setApPhase("выключен"); }}><Square size={11} /> Стоп</button>
         </div>
       )}
 
