@@ -4,7 +4,7 @@ import { FitAddon } from "xterm-addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy, FolderOpen, ClipboardPaste, Play } from "lucide-react";
+import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy, FolderOpen, ClipboardPaste, Play, GitCommit } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import "xterm/css/xterm.css";
 import type { ToastFn } from "../lib/types";
@@ -16,9 +16,11 @@ interface Props {
   pendingCmd: { cmd: string; nonce: number } | null;
   onToast: ToastFn;
   onCwdChange: (dir: string) => void;
+  gate: (cmd: string) => Promise<boolean>;
+  onCommit: () => void;
 }
 
-export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwdChange }: Props) {
+export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwdChange, gate, onCommit }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -84,6 +86,7 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
 
   const run = async (cmd: string) => {
     const t = termRef.current; if (!t || !cmd.trim()) return;
+    if (!(await gate(cmd))) return;
     const lines = cmd.split("\n");
     const preview = lines.length > 1 ? `${lines[0]} … (+${lines.length - 1} строк)` : cmd;
     t.writeln(`\x1b[1;33m$ ${preview}\x1b[0m`);
@@ -177,6 +180,7 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
           {activeId !== null && (
             <button className="mini-btn mini-btn-stop" onClick={() => void stop()}><Square size={11} /> Стоп</button>
           )}
+          <button className="mini-btn mini-btn-run" onClick={onCommit}><GitCommit size={11} /> Коммит+пуш</button>
           <button className="mini-btn" onClick={() => void pickDir()}><FolderOpen size={11} /> Папка</button>
           <button className="mini-btn" onClick={() => void copyLog()}><Copy size={11} /> Лог</button>
           <button className="mini-btn" onClick={() => termRef.current?.clear()}><Eraser size={11} /> Очистить</button>
