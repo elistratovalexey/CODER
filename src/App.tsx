@@ -17,6 +17,8 @@ import { loadSettings, saveSettings, type Settings } from "./lib/settings";
 import { ghLatestRelease, ghFailedJob, ghJobLogs, ghAnnotations, ghRuns, qwenChat, extractErrors, cmpVersion, type Annotation } from "./lib/api";
 import type { Release, Run, Toast, ToastKind, ToastAction, ContextFile } from "./lib/types";
 
+const FENCE = String.fromCharCode(96, 96, 96);
+
 export default function App() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
   const [toasts, setToasts] = useState<Toast[]>([]);
@@ -162,24 +164,25 @@ export default function App() {
         ghJobLogs(settings, job.id).catch(() => null),
         ghAnnotations(settings, job.id).catch(() => [] as Annotation[])
       ]);
-      const annText = anns.map(a => `${a.path}:${a.start_line}-${a.end_line} [${a.annotation_level}] ${a.title ?? ""}: ${a.message}`).join("
+      const annText = anns.map(a => a.path + ":" + a.start_line + "-" + a.end_line + " [" + a.annotation_level + "] " + (a.title ?? "") + ": " + a.message).join("
 ");
       const logText = logs ? extractErrors(logs) : "";
       const errorText = [annText, logText].filter(Boolean).join("
 
 ").slice(0, 14000);
-      setExternalPrompt({
-        text: `Сборка GitHub Actions #${run.run_number} («${run.display_title}») упала на шаге «${job.step}» (job: ${job.name}).
+      const text =
+        "Сборка GitHub Actions #" + run.run_number + " («" + run.display_title + "») упала на шаге «" + job.step + "» (job: " + job.name + ").
 
 ТЕКСТ ОШИБОК ИЗ GITHUB:
-${errorText || "(логи недоступны: добавь GitHub-токен в настройках и повтори)"}
+" +
+        (errorText || "(логи недоступны: добавь GitHub-токен в настройках и повтори)") +
+        "
 
-Проанализируй причины и выведи ОДИН полный самодостаточный bash-скрипт в блоке \`\`\`bash, который исправляет все ошибки и перепроверяет сборку. Скрипт выполняется целиком в рабочей папке репозитория: начни с set -e, добавь проверки и команды исправления. Перед блоком — краткий список причин (до 5 пунктов).`,
-        nonce: Date.now()
-      });
+Проанализируй причины и выведи ОДИН полный самодостаточный bash-скрипт в блоке " + FENCE + "bash, который исправляет все ошибки и перепроверяет сборку. Скрипт выполняется целиком в рабочей папке репозитория: начни с set -e, добавь проверки и команды исправления. Перед блоком — краткий список причин (до 5 пунктов).";
+      setExternalPrompt({ text, nonce: Date.now() });
       toast("success", errorText ? "Логи GitHub переданы Qwen" : "Qwen запрошен без логов (нужен GH-токен)");
     } catch (e) {
-      toast("error", `Не удалось получить логи: ${String(e).slice(0, 120)}`);
+      toast("error", "Не удалось получить логи: " + String(e).slice(0, 120));
     }
   };
 
