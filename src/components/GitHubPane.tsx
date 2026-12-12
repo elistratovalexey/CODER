@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Github, RefreshCw, ExternalLink, Bug, CheckCircle2, XCircle, Clock, Loader2, Search, ArrowUpDown, Play, X, Rocket } from "lucide-react";
 import type { Settings } from "../lib/settings";
 import type { Run, Job, ToastFn } from "../lib/types";
-import { ghRuns, ghJobs, ghDispatch, relTime, fmtDur, RateLimitError } from "../lib/api";
+import { ghRuns, ghJobs, ghDispatch, relTime, RateLimitError } from "../lib/api";
 import { invoke } from "@tauri-apps/api/core";
 import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { listen } from "@tauri-apps/api/event";
