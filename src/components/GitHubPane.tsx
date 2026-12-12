@@ -47,6 +47,14 @@ function statusMeta(r: Run) {
   return { cls: "badge-warn", icon: <Clock size={12} />, label: r.conclusion ?? "—" };
 }
 
+function liveDur(st: Job["steps"][number], now: number): string {
+  if (!st.started_at) return "—";
+  const start = new Date(st.started_at).getTime();
+  const end = st.completed_at ? new Date(st.completed_at).getTime() : now;
+  const sec = Math.max(0, Math.floor((end - start) / 1000));
+  return sec < 60 ? sec + " с" : Math.floor(sec / 60) + " м " + (sec % 60) + " с";
+}
+
 function stepIcon(st: { status: string; conclusion: string | null }) {
   if (st.status !== "completed") return <Loader2 size={12} className="animate-spin text-[var(--amber)]" />;
   if (st.conclusion === "success") return <CheckCircle2 size={12} className="text-[var(--green)]" />;
@@ -63,6 +71,9 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
   const [selected, setSelected] = useState<Run | null>(null);
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobsLoading, setJobsLoading] = useState(false);
+  const [jobsUpdatedAt, setJobsUpdatedAt] = useState("");
+  const [now, setNow] = useState(Date.now());
+  const jobsRef = useRef<Job[]>([]);
   const [rateResetAt, setRateResetAt] = useState(0);
   const prevConclusion = useRef<string | null>(null);
 
@@ -105,14 +116,48 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
     return () => { clearInterval(t); void un.then(f => f()); };
   }, [load, settings.pollSec]);
 
+  useEffect(() => { jobsRef.current = jobs; }, [jobs]);
+
   useEffect(() => {
+    if (!selected) return;
+    const fresh = runs.find(r => r.id === selected.id);
+    if (fresh && fresh !== selected) setSelected(fresh);
+  }, [runs, selected]);
+
+  const refreshJobs = () => {
     if (!selected) return;
     setJobsLoading(true);
     ghJobs(settings, selected.id)
-      .then(setJobs)
+      .then(j => { setJobs(j); setJobsUpdatedAt(new Date().toLocaleTimeString("ru-RU")); })
       .catch(() => setJobs([]))
       .finally(() => setJobsLoading(false));
-  }, [selected, settings]);
+  };
+
+  useEffect(() => {
+    if (!selected) return;
+    let stop = false;
+    const loadJobs = () => {
+      ghJobs(settings, selected.id)
+        .then(j => { if (!stop) { setJobs(j); setJobsUpdatedAt(new Date().toLocaleTimeString("ru-RU")); } })
+        .catch(() => { if (!stop) setJobs([]); })
+        .finally(() => { if (!stop) setJobsLoading(false); });
+    };
+    setJobsLoading(true);
+    loadJobs();
+    const t = setInterval(() => {
+      const active = selected.status !== "completed" || jobsRef.current.some(j => j.status !== "completed");
+      if (active) loadJobs();
+    }, 8000);
+    return () => { stop = true; clearInterval(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id, selected?.status, settings]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected?.id]);
 
   const manualRefresh = () => {
     if (rateResetAt && Date.now() < rateResetAt) {
@@ -207,9 +252,14 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
         <>
           <div className="scrim scrim-open" onClick={() => setSelected(null)} />
           <aside className="drawer drawer-open" style={{ width: 440 }}>
-            <div className="flex items-center justify-between border-b border-[var(--line)] p-4">
-              <span className="font-bold text-[var(--text)] text-[13px]">#{selected.run_number} · {selected.display_title || selected.name}</span>
-              <button className="mini-btn" onClick={() => setSelected(null)}><X size={13} /></button>
+            <div className="flex items-center justify-between gap-2 border-b border-[var(--line)] p-4">
+              <span className="font-bold text-[var(--text)] text-[13px] truncate">#{selected.run_number} · {selected.display_title || selected.name}</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {selected.status !== "completed" && <span className="badge badge-run"><Loader2 size={11} className="animate-spin" /> live</span>}
+                <span className="text-[10px] font-mono text-[var(--muted)]">{jobsUpdatedAt && "обновлено " + jobsUpdatedAt}</span>
+                <button className="mini-btn" title="Обновить шаги" onClick={refreshJobs}><RefreshCw size={11} className={jobsLoading ? "animate-spin" : ""} /></button>
+                <button className="mini-btn" onClick={() => setSelected(null)}><X size={13} /></button>
+              </div>
             </div>
             <div className="flex-1 overflow-y-auto p-4 space-y-3">
               <div className="flex gap-1.5 flex-wrap">
@@ -217,6 +267,20 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
                 <span className="chip-static font-mono">{selected.head_branch}</span>
                 <span className="chip-static font-mono">{selected.head_sha.slice(0, 7)}</span>
               </div>
+              {jobs.length > 0 && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[10px] font-mono text-[var(--muted)]">
+                    <span>шаги: {jobs.flatMap(j => j.steps ?? []).filter(st => st.status === "completed").length}/{jobs.flatMap(j => j.steps ?? []).length}</span>
+                    <span>{Math.round((jobs.flatMap(j => j.steps ?? []).filter(st => st.status === "completed").length / Math.max(1, jobs.flatMap(j => j.steps ?? []).length)) * 100)}%</span>
+                  </div>
+                  <div className="job-progress">
+                    <div
+                      className="job-progress-fill"
+                      style={{ width: Math.round((jobs.flatMap(j => j.steps ?? []).filter(st => st.status === "completed").length / Math.max(1, jobs.flatMap(j => j.steps ?? []).length)) * 100) + "%" }}
+                    />
+                  </div>
+                </div>
+              )}
               {jobsLoading && <div className="flex items-center gap-2 text-[12px] text-[var(--muted)]"><Loader2 size={14} className="animate-spin" /> Загружаю шаги…</div>}
               {!jobsLoading && jobs.length === 0 && <div className="text-[12px] text-[var(--muted)]">Шаги недоступны (нужен токен или запуск ещё не начался).</div>}
               {jobs.map(j => (
@@ -230,7 +294,7 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
                       <div key={st.number} className="step-row">
                         {stepIcon(st)}
                         <span className="flex-1 truncate text-[11px] text-[var(--muted)]">{st.name}</span>
-                        <span className="text-[10px] font-mono text-[var(--muted)]">{fmtDur(st.started_at, st.completed_at)}</span>
+                        <span className="text-[10px] font-mono text-[var(--muted)]">{liveDur(st, now)}</span>
                       </div>
                     ))}
                   </div>
