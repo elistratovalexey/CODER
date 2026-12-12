@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Terminal } from "xterm";
-import { FitAddon } from "xterm-addon-fit";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy, FolderOpen, ClipboardPaste, Play, GitCommit, FlaskConical } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
-import "xterm/css/xterm.css";
+import "@xterm/xterm/css/xterm.css";
 import type { ToastFn } from "../lib/types";
 import { copyText } from "../lib/clipboard";
 
