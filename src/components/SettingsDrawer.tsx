@@ -82,6 +82,25 @@ export default function SettingsDrawer({ open: isOpen, settings, onChange, onClo
             <input type="checkbox" className="file-check" checked={settings.localCheck} onChange={e => onChange({ localCheck: e.target.checked })} />
             Локальная проверка npm run build перед пушем
           </label>
+          <label className="block space-y-1">
+            <span className="lbl">Миссии: ремонтов на шаг</span>
+            <input type="number" min={0} max={4} className="field" value={settings.missionRepairs} onChange={e => onChange({ missionRepairs: Math.min(4, Math.max(0, Number(e.target.value) || 0)) })} />
+          </label>
+          <label className="block space-y-1">
+            <span className="lbl">Миссии: финальный режим</span>
+            <select className="field" value={settings.missionMode} onChange={e => onChange({ missionMode: e.target.value as Settings["missionMode"] })}>
+              <option value="commit">коммиты + пуш в main</option>
+              <option value="pr">ветка + pull request</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-2 text-[12px] text-[var(--muted)] cursor-pointer">
+            <input type="checkbox" className="file-check" checked={settings.missionConfirm} onChange={e => onChange({ missionConfirm: e.target.checked })} />
+            Миссии: подтверждать план перед выполнением
+          </label>
+          <label className="flex items-center gap-2 text-[12px] text-[var(--muted)] cursor-pointer">
+            <input type="checkbox" className="file-check" checked={settings.autoMap} onChange={e => onChange({ autoMap: e.target.checked })} />
+            Авто-карта репозитория в контексте запросов
+          </label>
           <div className="space-y-1">
             <span className="lbl">Проекты (cwd + repo + история чата)</span>
             {settings.projects.length === 0 && (

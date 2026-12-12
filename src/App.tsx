@@ -11,6 +11,10 @@ import ControlStrip from "./components/ControlStrip";
 import ConfirmDialog from "./components/ConfirmDialog";
 import CommitDialog from "./components/CommitDialog";
 import ContextDrawer from "./components/ContextDrawer";
+import MissionDrawer from "./components/MissionDrawer";
+import CommandPalette, { type PaletteAction } from "./components/CommandPalette";
+import DiffPreview from "./components/DiffPreview";
+import { detectTests } from "./lib/mission";
 import QwenWebPane from "./components/QwenWebPane";
 import { dangerReason } from "./lib/safety";
 import { loadSettings, saveSettings, type Settings } from "./lib/settings";
@@ -51,6 +55,9 @@ export default function App() {
   const [apIter, setApIter] = useState(0);
   const [apBusy, setApBusy] = useState(false);
   const [chatNote, setChatNote] = useState<{ text: string; nonce: number } | null>(null);
+  const [missionOpen, setMissionOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [diffPatch, setDiffPatch] = useState<string | null>(null);
   const [splitX, setSplitX] = useState(46);
   const [splitY, setSplitY] = useState(52);
   const mainRef = useRef<HTMLDivElement>(null);
@@ -136,6 +143,29 @@ export default function App() {
     if (!(await gate(cmd))) return;
     setPendingCmd({ cmd, nonce: Date.now() });
     toast("info", "Команда отправлена в терминал");
+  };
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPaletteOpen(o => !o); }
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
+  const runTests = async () => {
+    const cmd = await detectTests(settings.cwd);
+    termLog("$ " + cmd);
+    const r = await invoke<{ code: number; output: string }>("run_capture", { cmd, cwd: settings.cwd || null, timeoutSecs: 900 });
+    termLog(r.output, r.code === 0 ? "stdout" : "stderr");
+    toast(r.code === 0 ? "success" : "error", r.code === 0 ? "Тесты зелёные" : "Тесты упали — вывод в терминале");
+  };
+
+  const diagnoseLatest = async () => {
+    const runs = await ghRuns(settings);
+    const failed = runs.find(r => r.conclusion === "failure");
+    if (!failed) { toast("info", "Падений не найдено"); return; }
+    await diagnose(failed);
   };
 
   const applyPatch = async (patch: string) => {
@@ -407,7 +437,7 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
       <div ref={mainRef} className="relative z-10 flex min-h-0 flex-1">
         <section className="min-w-0 min-h-0 border-r border-[var(--line)] bg-[var(--surface)]/60" style={{ width: `${splitX}%` }}>
           {qwenMode === "api" ? (
-            <ChatPane settings={settings} density={settings.density} onRun={(c) => void runInTerminal(c)} onToast={toast} externalPrompt={externalPrompt} onOpenWeb={() => setQwenMode("web")} onApplyPatch={(p) => void applyPatch(p)} onOpenContext={() => setContextOpen(true)} contextFiles={contextFiles} onClearContext={() => setContextFiles([])} note={chatNote} />
+            <ChatPane settings={settings} density={settings.density} onRun={(c) => void runInTerminal(c)} onToast={toast} externalPrompt={externalPrompt} onOpenWeb={() => setQwenMode("web")} onApplyPatch={(p) => setDiffPatch(p)} onOpenContext={() => setContextOpen(true)} contextFiles={contextFiles} onClearContext={() => setContextFiles([])} note={chatNote} />
           ) : (
             <QwenWebPane onToast={toast} onBack={() => setQwenMode("api")} />
           )}
@@ -415,7 +445,7 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
         <div className="splitter splitter-x" onPointerDown={startDrag("x")} />
         <section className="flex min-w-0 min-h-0 flex-1 flex-col">
           <div className="min-h-0 border-b border-[var(--line)] bg-[var(--surface)]/60" style={{ height: `${splitY}%` }}>
-            <TerminalPane fontSize={settings.fontSize} cwd={settings.cwd} pendingCmd={pendingCmd} onToast={toast} onCwdChange={(d) => { patch({ cwd: d }); saveSettings({ ...settings, cwd: d }); }} gate={gate} onCommit={() => setCommitOpen(true)} />
+            <TerminalPane fontSize={settings.fontSize} cwd={settings.cwd} pendingCmd={pendingCmd} onToast={toast} onCwdChange={(d) => { patch({ cwd: d }); saveSettings({ ...settings, cwd: d }); }} gate={gate} onCommit={() => setCommitOpen(true)} onTests={() => void runTests()} />
           </div>
           <div className="splitter splitter-y" onPointerDown={startDrag("y")} />
           <div className="min-h-0 flex-1 bg-[var(--surface)]/60">
@@ -436,6 +466,23 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
       <SettingsDrawer open={drawer} settings={settings} onChange={patch} onClose={() => setDrawer(false)} onSave={save} onToast={toast} />
       <ContextDrawer open={contextOpen} cwd={settings.cwd} onClose={() => setContextOpen(false)} onToast={toast} onAdd={(p) => void addContext(p)} />
       <CommitDialog open={commitOpen} cwd={settings.cwd} onClose={() => setCommitOpen(false)} onToast={toast} onDone={() => void emit("ci://refresh")} localCheck={settings.localCheck} onLog={termLog} />
+      <MissionDrawer open={missionOpen} settings={settings} onClose={() => setMissionOpen(false)} onToast={toast} onLog={termLog} onNote={(t) => setChatNote({ text: t, nonce: Date.now() })} gate={gate} />
+      <DiffPreview patch={diffPatch} onClose={() => setDiffPatch(null)} onApply={() => { const p = diffPatch; setDiffPatch(null); if (p) void applyPatch(p); }} />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        actions={[
+          { id: "mission", label: "Новая миссия: цель → план → выполнение", hint: "агент", run: () => setMissionOpen(true) },
+          { id: "tests", label: "Прогнать тесты проекта", run: () => void runTests() },
+          { id: "commit", label: "Коммит и пуш…", run: () => setCommitOpen(true) },
+          { id: "diag", label: "Диагностика последнего падения CI", run: () => void diagnoseLatest() },
+          { id: "ap", label: "Автопилот CI: вкл/выкл", run: () => setApEnabled(v => !v) },
+          { id: "ctx", label: "Контекст файлов проекта…", run: () => setContextOpen(true) },
+          { id: "web", label: "Переключить API-чат / chat.qwen.ai", run: () => setQwenMode(m => m === "api" ? "web" : "api") },
+          { id: "settings", label: "Настройки…", run: () => setDrawer(true) },
+          { id: "update", label: "Проверить обновления", run: () => void checkUpdate(false) }
+        ] as PaletteAction[]}
+      />
       <ConfirmDialog cmd={confirm?.cmd ?? null} reason={confirm?.reason ?? ""} onAllow={() => { confirm?.resolve(true); setConfirm(null); }} onDeny={() => { confirm?.resolve(false); setConfirm(null); }} />
 
       <div className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2">

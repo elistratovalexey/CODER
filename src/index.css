@@ -311,3 +311,24 @@ select.field option { background: var(--surface); color: var(--text); }
 }
 .repo-item:hover, .repo-active { background: rgba(79, 140, 255, 0.15); }
 .repo-foot { padding: 6px 8px; border-top: 1px solid var(--line); color: var(--muted); }
+
+.palette {
+  position: fixed; z-index: 96; left: 50%; top: 12%; transform: translateX(-50%);
+  width: min(560px, 92vw); border: 1px solid var(--line); border-radius: 14px;
+  background: rgba(17, 26, 46, 0.98); backdrop-filter: blur(12px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6); animation: rise 0.15s ease; overflow: hidden;
+}
+.palette-item {
+  display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px;
+  border-radius: 8px; background: transparent; border: none; cursor: pointer;
+}
+.palette-item:hover, .palette-active { background: rgba(79, 140, 255, 0.16); }
+.diff-pre {
+  font-family: "JetBrains Mono", monospace; font-size: 11px; line-height: 1.5;
+  background: #0a0f1c; border: 1px solid var(--line); border-radius: 10px;
+  padding: 10px; max-height: 52vh; overflow: auto; white-space: pre;
+}
+.diff-add { color: var(--green); background: rgba(61, 220, 132, 0.08); }
+.diff-del { color: var(--red); background: rgba(255, 84, 112, 0.08); }
+.diff-hunk { color: var(--cyan); }
+.diff-file { color: var(--amber); font-weight: 700; }

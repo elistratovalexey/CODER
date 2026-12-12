@@ -4,7 +4,7 @@ import { FitAddon } from "xterm-addon-fit";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { readText, writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy, FolderOpen, ClipboardPaste, Play, GitCommit } from "lucide-react";
+import { Terminal as TermIcon, Square, Eraser, CornerDownLeft, Copy, FolderOpen, ClipboardPaste, Play, GitCommit, FlaskConical } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import "xterm/css/xterm.css";
 import type { ToastFn } from "../lib/types";
@@ -18,9 +18,10 @@ interface Props {
   onCwdChange: (dir: string) => void;
   gate: (cmd: string) => Promise<boolean>;
   onCommit: () => void;
+  onTests: () => void;
 }
 
-export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwdChange, gate, onCommit }: Props) {
+export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwdChange, gate, onCommit, onTests }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const termRef = useRef<Terminal | null>(null);
@@ -181,6 +182,7 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
           {activeId !== null && (
             <button className="mini-btn mini-btn-stop" onClick={() => void stop()}><Square size={11} /> Стоп</button>
           )}
+          <button className="mini-btn" onClick={onTests}><FlaskConical size={11} /> Тесты</button>
           <button className="mini-btn mini-btn-run" onClick={onCommit}><GitCommit size={11} /> Коммит+пуш</button>
           <button className="mini-btn" onClick={() => void pickDir()}><FolderOpen size={11} /> Папка</button>
           <button className="mini-btn" onClick={() => void copyLog()}><Copy size={11} /> Лог</button>

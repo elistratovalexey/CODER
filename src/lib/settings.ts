@@ -9,6 +9,10 @@ export interface Settings {
   localCheck: boolean;
   projects: { name: string; cwd: string; repo: string }[];
   activeProject: string;
+  missionRepairs: number;
+  missionConfirm: boolean;
+  missionMode: "commit" | "pr";
+  autoMap: boolean;
 }
 export const DEFAULTS: Settings = {
   apiKey: "",
@@ -30,7 +34,11 @@ export const DEFAULTS: Settings = {
   autopilotConfirm: true,
   localCheck: true,
   projects: [],
-  activeProject: ""
+  activeProject: "",
+  missionRepairs: 2,
+  missionConfirm: true,
+  missionMode: "commit",
+  autoMap: true
 };
 export function loadSettings(): Settings {
   try {
