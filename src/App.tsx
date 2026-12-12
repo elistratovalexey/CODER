@@ -154,12 +154,33 @@ export default function App() {
   }, []);
 
   const diagnose = async (run: Run) => {
-    toast("info", "Собираю данные о падении…");
-    const step = await ghFailedStep(settings, run.id);
-    setExternalPrompt({
-      text: `Сборка GitHub Actions #${run.run_number} («${run.display_title}») завершилась с ошибкой на шаге: ${step}. Репозиторий ${settings.repo}. Предложи вероятные причины и команды для диагностики и исправления.`,
-      nonce: Date.now()
-    });
+    toast("info", "Запрашиваю текст ошибок на GitHub…");
+    try {
+      const job = await ghFailedJob(settings, run.id);
+      if (!job) { toast("warn", "Упавший job не найден"); return; }
+      const [logs, anns] = await Promise.all([
+        ghJobLogs(settings, job.id).catch(() => null),
+        ghAnnotations(settings, job.id).catch(() => [] as Annotation[])
+      ]);
+      const annText = anns.map(a => `${a.path}:${a.start_line}-${a.end_line} [${a.annotation_level}] ${a.title ?? ""}: ${a.message}`).join("
+");
+      const logText = logs ? extractErrors(logs) : "";
+      const errorText = [annText, logText].filter(Boolean).join("
+
+").slice(0, 14000);
+      setExternalPrompt({
+        text: `Сборка GitHub Actions #${run.run_number} («${run.display_title}») упала на шаге «${job.step}» (job: ${job.name}).
+
+ТЕКСТ ОШИБОК ИЗ GITHUB:
+${errorText || "(логи недоступны: добавь GitHub-токен в настройках и повтори)"}
+
+Проанализируй причины и выведи ОДИН полный самодостаточный bash-скрипт в блоке \`\`\`bash, который исправляет все ошибки и перепроверяет сборку. Скрипт выполняется целиком в рабочей папке репозитория: начни с set -e, добавь проверки и команды исправления. Перед блоком — краткий список причин (до 5 пунктов).`,
+        nonce: Date.now()
+      });
+      toast("success", errorText ? "Логи GitHub переданы Qwen" : "Qwen запрошен без логов (нужен GH-токен)");
+    } catch (e) {
+      toast("error", `Не удалось получить логи: ${String(e).slice(0, 120)}`);
+    }
   };
 
   stepRef.current = async () => {
