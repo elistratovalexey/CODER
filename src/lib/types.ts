@@ -12,3 +12,5 @@ export type ToastKind = "info" | "success" | "warn" | "error";
 export interface ToastAction { label: string; run: () => void; }
 export interface Toast { id: number; kind: ToastKind; text: string; action?: ToastAction; }
 export type ToastFn = (kind: ToastKind, text: string, action?: ToastAction) => void;
+
+export interface ContextFile { path: string; content: string; truncated: boolean; }

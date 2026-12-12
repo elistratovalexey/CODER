@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Send, Play, Copy, Sparkles, Loader2, Trash2, FileDown, Globe } from "lucide-react";
+import { Send, Play, Copy, Sparkles, Loader2, Trash2, FileDown, Globe, Files, FileDiff, X } from "lucide-react";
 import { effectiveModel, type Settings } from "../lib/settings";
-import type { ChatMsg, ToastFn } from "../lib/types";
+import type { ChatMsg, ToastFn, ContextFile } from "../lib/types";
 import { qwenChat } from "../lib/api";
 import { copyText } from "../lib/clipboard";
 
@@ -12,6 +12,10 @@ interface Props {
   onToast: ToastFn;
   externalPrompt: { text: string; nonce: number } | null;
   onOpenWeb: () => void;
+  onApplyPatch: (patch: string) => void;
+  onOpenContext: () => void;
+  contextFiles: ContextFile[];
+  onClearContext: () => void;
 }
 
 const WELCOME = `Привет! Я **UniversalCoder AI** — твой пульт разработки.
@@ -59,7 +63,7 @@ function inline(text: string) {
   });
 }
 
-export default function ChatPane({ settings, density, onRun, onToast, externalPrompt, onOpenWeb }: Props) {
+export default function ChatPane({ settings, density, onRun, onToast, externalPrompt, onOpenWeb, onApplyPatch, onOpenContext, contextFiles, onClearContext }: Props) {
   const [messages, setMessages] = useState<ChatMsg[]>(loadChat);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -86,7 +90,9 @@ export default function ChatPane({ settings, density, onRun, onToast, externalPr
         role: "system",
         content: `Ты UniversalCoder AI — помощник разработчика. ОС пользователя: ${navigator.platform}. Репозиторий: ${settings.repo}. Рабочая папка терминала: ${settings.cwd || "домашняя"}. Отвечай по-русски, кратко и по делу. Команды оформляй в блоки \`\`\`bash (Linux) или \`\`\`powershell (Windows), по одной команде на блок, чтобы их можно было выполнить кнопкой.`
       };
-      const reply = await qwenChat(settings, [sys, ...messagesRef.current, user]);
+      const ctx = contextFiles.map(f => `--- ${f.path} ---\n${f.content}`).join("\n\n");
+      const payloadUser: ChatMsg = { role: "user", content: ctx ? `Контекст файлов проекта:\n${ctx}\n\nЗапрос: ${text}` : text };
+      const reply = await qwenChat(settings, [sys, ...messagesRef.current, payloadUser]);
       setMessages(p => [...p, { role: "assistant", content: reply || "(пустой ответ)" }]);
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
@@ -127,6 +133,7 @@ export default function ChatPane({ settings, density, onRun, onToast, externalPr
         <span className="flex items-center gap-2"><Sparkles size={15} className="text-[var(--magenta)]" /> Qwen Assistant</span>
         <div className="flex items-center gap-1.5">
           <span className="text-[11px] text-[var(--muted)] font-mono">{effectiveModel(settings)}</span>
+          <button className="mini-btn" title="Контекст файлов проекта" onClick={onOpenContext}><Files size={11} /></button>
           <button className="mini-btn mini-btn-run" title="Проекты chat.qwen.ai" onClick={onOpenWeb}><Globe size={11} /> Проекты</button>
           <button className="mini-btn" title="Экспорт диалога" onClick={() => void exportChat()}><FileDown size={11} /></button>
           <button className="mini-btn mini-btn-stop" title="Очистить чат" onClick={clearChat}><Trash2 size={11} /></button>
@@ -154,9 +161,15 @@ export default function ChatPane({ settings, density, onRun, onToast, externalPr
                       <button className="mini-btn" onClick={() => void copyText(p.body).then(ok => onToast(ok ? "success" : "error", "Скопировано в буфер"))}>
                         <Copy size={11} /> Копировать
                       </button>
-                      <button className="mini-btn mini-btn-run" onClick={() => onRun(p.body)}>
-                        <Play size={11} /> В терминал
-                      </button>
+                      {p.lang === "diff" || p.lang === "patch" ? (
+                        <button className="mini-btn mini-btn-diag" onClick={() => onApplyPatch(p.body)}>
+                          <FileDiff size={11} /> Применить патч
+                        </button>
+                      ) : (
+                        <button className="mini-btn mini-btn-run" onClick={() => onRun(p.body)}>
+                          <Play size={11} /> В терминал
+                        </button>
+                      )}
                     </div>
                   </div>
                   <pre className="code-card-body">{p.body}</pre>
@@ -174,6 +187,13 @@ export default function ChatPane({ settings, density, onRun, onToast, externalPr
       </div>
 
       <div className="border-t border-[var(--line)] p-3 space-y-2">
+        {contextFiles.length > 0 && (
+          <div className="flex items-center gap-2 rounded-lg border border-[var(--cyan)]/40 bg-[var(--cyan)]/10 px-2 py-1">
+            <Files size={12} className="text-[var(--cyan)]" />
+            <span className="flex-1 text-[10px] font-mono text-[var(--cyan)]">контекст: {contextFiles.length} файлов · {(contextFiles.reduce((a, f) => a + f.content.length, 0) / 1024).toFixed(0)} KB</span>
+            <button className="mini-btn" onClick={onClearContext}><X size={11} /></button>
+          </div>
+        )}
         <div className="flex gap-1.5 flex-wrap">
           {cmdChips.map(c => (
             <button key={c} className="chip" onClick={() => onRun(c)}><Play size={10} /> {c}</button>

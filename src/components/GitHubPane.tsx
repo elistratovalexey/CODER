@@ -4,6 +4,7 @@ import type { Settings } from "../lib/settings";
 import type { Run, Job, ToastFn } from "../lib/types";
 import { ghRuns, ghJobs, ghDispatch, relTime, fmtDur, RateLimitError } from "../lib/api";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 
 interface Props {
   settings: Settings;
@@ -76,7 +77,8 @@ export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
   useEffect(() => {
     void load();
     const t = setInterval(() => void load(), Math.max(15, settings.pollSec) * 1000);
-    return () => clearInterval(t);
+    const un = listen("ci://refresh", () => { setTimeout(() => void load(), 2500); });
+    return () => { clearInterval(t); void un.then(f => f()); };
   }, [load, settings.pollSec]);
 
   useEffect(() => {

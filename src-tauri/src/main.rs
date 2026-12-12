@@ -545,6 +545,156 @@ fn find_header_end(buf: &[u8]) -> Option<usize> {
 #[cfg(target_os = "linux")]
 use std::io::{Read, Write};
 
+
+fn resolve_dir(cwd: Option<String>) -> std::path::PathBuf {
+    cwd.filter(|d| !d.trim().is_empty())
+        .map(std::path::PathBuf::from)
+        .filter(|d| d.is_dir())
+        .unwrap_or_else(|| {
+            std::env::var("HOME")
+                .or_else(|_| std::env::var("USERPROFILE"))
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|_| std::env::current_dir().unwrap_or_default())
+        })
+}
+
+fn emit_out(app: &tauri::AppHandle, text: &str, stream: &str) {
+    for line in text.lines() {
+        let _ = app.emit("term://out", serde_json::json!({"id": 0, "stream": stream, "line": line}));
+    }
+}
+
+fn combined(out: &std::process::Output) -> String {
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    )
+}
+
+#[derive(serde::Serialize)]
+struct ContextFile {
+    path: String,
+    content: String,
+    truncated: bool,
+}
+
+#[tauri::command]
+fn apply_patch(app: tauri::AppHandle, cwd: Option<String>, patch: String) -> Result<String, String> {
+    let dir = resolve_dir(cwd);
+    let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
+    let tmp = std::env::temp_dir().join(format!("uc-patch-{}-{}.diff", std::process::id(), id));
+    std::fs::write(&tmp, patch.as_bytes()).map_err(|e| e.to_string())?;
+    let check = Command::new("git")
+        .args(["apply", "--check"])
+        .arg(&tmp)
+        .current_dir(&dir)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !check.status.success() {
+        let msg = combined(&check);
+        emit_out(&app, &msg, "stderr");
+        let _ = std::fs::remove_file(&tmp);
+        return Err(msg);
+    }
+    let apply = Command::new("git")
+        .arg("apply")
+        .arg(&tmp)
+        .current_dir(&dir)
+        .output()
+        .map_err(|e| e.to_string())?;
+    let msg = combined(&apply);
+    emit_out(&app, if msg.trim().is_empty() { "patch applied" } else { &msg }, "stdout");
+    let _ = std::fs::remove_file(&tmp);
+    if apply.status.success() {
+        Ok("Патч применён".into())
+    } else {
+        Err(msg)
+    }
+}
+
+#[tauri::command]
+fn git_commit_push(
+    app: tauri::AppHandle,
+    cwd: Option<String>,
+    message: String,
+    add_all: bool,
+) -> Result<String, String> {
+    let dir = resolve_dir(cwd);
+    let mut log = String::new();
+    if add_all {
+        let out = Command::new("git").args(["add", "-A"]).current_dir(&dir).output().map_err(|e| e.to_string())?;
+        let t = combined(&out);
+        emit_out(&app, &t, "stdout");
+        log.push_str(&t);
+        if !out.status.success() {
+            return Err(t);
+        }
+    }
+    let commit = Command::new("git").args(["commit", "-m", &message]).current_dir(&dir).output().map_err(|e| e.to_string())?;
+    let ct = combined(&commit);
+    emit_out(&app, &ct, if commit.status.success() { "stdout" } else { "stderr" });
+    log.push_str(&ct);
+    if !commit.status.success() {
+        if ct.contains("nothing to commit") {
+            return Ok("Нечего коммитить".into());
+        }
+        return Err(ct);
+    }
+    let push = Command::new("git").arg("push").current_dir(&dir).output().map_err(|e| e.to_string())?;
+    let pt = combined(&push);
+    emit_out(&app, &pt, if push.status.success() { "stdout" } else { "stderr" });
+    log.push_str(&pt);
+    if push.status.success() {
+        Ok("Коммит и пуш выполнены".into())
+    } else {
+        Err(pt)
+    }
+}
+
+#[tauri::command]
+fn list_files(cwd: Option<String>) -> Result<Vec<String>, String> {
+    let dir = resolve_dir(cwd);
+    let out = Command::new("git").arg("ls-files").current_dir(&dir).output().map_err(|e| e.to_string())?;
+    if !out.status.success() {
+        return Err("Не git-репозиторий или git недоступен".into());
+    }
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter(|l| !l.trim().is_empty())
+        .take(3000)
+        .map(|l| l.to_string())
+        .collect())
+}
+
+#[tauri::command]
+fn read_files(cwd: Option<String>, paths: Vec<String>) -> Result<Vec<ContextFile>, String> {
+    let dir = resolve_dir(cwd);
+    let base = dir.canonicalize().map_err(|e| e.to_string())?;
+    let mut total = 0usize;
+    let mut res = Vec::new();
+    for p in paths.iter().take(40) {
+        let full = dir.join(p);
+        let Ok(canon) = full.canonicalize() else { continue };
+        if !canon.starts_with(&base) {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&canon) else { continue };
+        let mut content = text;
+        let mut truncated = false;
+        if content.chars().count() > 20000 {
+            content = content.chars().take(20000).collect();
+            truncated = true;
+        }
+        total += content.len();
+        res.push(ContextFile { path: p.clone(), content, truncated });
+        if total > 150000 {
+            break;
+        }
+    }
+    Ok(res)
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_http::init())
@@ -586,7 +736,11 @@ fn main() {
             qwen_web_cookies,
             run_command,
             term_kill,
-            open_external
+            open_external,
+            apply_patch,
+            git_commit_push,
+            list_files,
+            read_files
         ])
         .run(tauri::generate_context!())
         .expect("error while running UniversalCoder");

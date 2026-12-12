@@ -1,16 +1,20 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { listen, emit } from "@tauri-apps/api/event";
 import { Settings as SettingsIcon, RefreshCw, Download, X, CheckCircle2, AlertTriangle, XCircle, Info } from "lucide-react";
 import ChatPane from "./components/ChatPane";
 import TerminalPane from "./components/TerminalPane";
 import GitHubPane from "./components/GitHubPane";
 import SettingsDrawer from "./components/SettingsDrawer";
 import ControlStrip from "./components/ControlStrip";
+import ConfirmDialog from "./components/ConfirmDialog";
+import CommitDialog from "./components/CommitDialog";
+import ContextDrawer from "./components/ContextDrawer";
+import { dangerReason } from "./lib/safety";
 import QwenWebPane from "./components/QwenWebPane";
 import { loadSettings, saveSettings, type Settings } from "./lib/settings";
 import { ghLatestRelease, ghFailedStep, cmpVersion } from "./lib/api";
-import type { Release, Run, Toast, ToastKind, ToastAction } from "./lib/types";
+import type { Release, Run, Toast, ToastKind, ToastAction, ContextFile } from "./lib/types";
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
@@ -23,6 +27,10 @@ export default function App() {
   const [checking, setChecking] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [qwenMode, setQwenMode] = useState<"api" | "web">("api");
+  const [confirm, setConfirm] = useState<{ cmd: string; reason: string; resolve: (v: boolean) => void } | null>(null);
+  const [commitOpen, setCommitOpen] = useState(false);
+  const [contextOpen, setContextOpen] = useState(false);
+  const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
   const [splitX, setSplitX] = useState(46);
   const [splitY, setSplitY] = useState(52);
   const mainRef = useRef<HTMLDivElement>(null);
@@ -70,15 +78,44 @@ export default function App() {
     document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
   };
 
-  const runInTerminal = (cmd: string) => {
+  const gate = (cmd: string): Promise<boolean> => {
+    const reason = dangerReason(cmd);
+    if (!reason) return Promise.resolve(true);
+    return new Promise(resolve => setConfirm({ cmd, reason, resolve }));
+  };
+
+  const runInTerminal = async (cmd: string) => {
+    if (!(await gate(cmd))) return;
     setPendingCmd({ cmd, nonce: Date.now() });
     toast("info", "Команда отправлена в терминал");
   };
 
+  const applyPatch = async (patch: string) => {
+    try {
+      const res = await invoke<string>("apply_patch", { patch, cwd: settings.cwd || null });
+      toast("success", res);
+    } catch (e) {
+      toast("error", `Патч не применён: ${String(e).slice(0, 160)}`);
+    }
+  };
+
+  const addContext = async (paths: string[]) => {
+    try {
+      const files = await invoke<ContextFile[]>("read_files", { paths, cwd: settings.cwd || null });
+      setContextFiles(files);
+      toast("success", `В контексте: ${files.length} файлов`);
+    } catch (e) {
+      toast("error", String(e));
+    }
+  };
+
   useEffect(() => {
     const un = listen<string>("qwenweb://code", e => {
-      setPendingCmd({ cmd: e.payload, nonce: Date.now() });
-      toast("success", "Код из chat.qwen.ai отправлен в терминал");
+      void gate(e.payload).then(ok => {
+        if (!ok) return;
+        setPendingCmd({ cmd: e.payload, nonce: Date.now() });
+        toast("success", "Код из chat.qwen.ai отправлен в терминал");
+      });
     });
     return () => { void un.then(f => f()); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -145,7 +182,7 @@ export default function App() {
       <div ref={mainRef} className="relative z-10 flex min-h-0 flex-1">
         <section className="min-w-0 min-h-0 border-r border-[var(--line)] bg-[var(--surface)]/60" style={{ width: `${splitX}%` }}>
           {qwenMode === "api" ? (
-            <ChatPane settings={settings} density={settings.density} onRun={runInTerminal} onToast={toast} externalPrompt={externalPrompt} onOpenWeb={() => setQwenMode("web")} />
+            <ChatPane settings={settings} density={settings.density} onRun={(c) => void runInTerminal(c)} onToast={toast} externalPrompt={externalPrompt} onOpenWeb={() => setQwenMode("web")} onApplyPatch={(p) => void applyPatch(p)} onOpenContext={() => setContextOpen(true)} contextFiles={contextFiles} onClearContext={() => setContextFiles([])} />
           ) : (
             <QwenWebPane onToast={toast} onBack={() => setQwenMode("api")} />
           )}
@@ -153,7 +190,7 @@ export default function App() {
         <div className="splitter splitter-x" onPointerDown={startDrag("x")} />
         <section className="flex min-w-0 min-h-0 flex-1 flex-col">
           <div className="min-h-0 border-b border-[var(--line)] bg-[var(--surface)]/60" style={{ height: `${splitY}%` }}>
-            <TerminalPane fontSize={settings.fontSize} cwd={settings.cwd} pendingCmd={pendingCmd} onToast={toast} onCwdChange={(d) => { patch({ cwd: d }); saveSettings({ ...settings, cwd: d }); }} />
+            <TerminalPane fontSize={settings.fontSize} cwd={settings.cwd} pendingCmd={pendingCmd} onToast={toast} onCwdChange={(d) => { patch({ cwd: d }); saveSettings({ ...settings, cwd: d }); }} gate={gate} onCommit={() => setCommitOpen(true)} />
           </div>
           <div className="splitter splitter-y" onPointerDown={startDrag("y")} />
           <div className="min-h-0 flex-1 bg-[var(--surface)]/60">
@@ -171,6 +208,9 @@ export default function App() {
       </footer>
 
       <SettingsDrawer open={drawer} settings={settings} onChange={patch} onClose={() => setDrawer(false)} onSave={save} />
+      <ContextDrawer open={contextOpen} cwd={settings.cwd} onClose={() => setContextOpen(false)} onToast={toast} onAdd={(p) => void addContext(p)} />
+      <CommitDialog open={commitOpen} cwd={settings.cwd} onClose={() => setCommitOpen(false)} onToast={toast} onDone={() => void emit("ci://refresh")} />
+      <ConfirmDialog cmd={confirm?.cmd ?? null} reason={confirm?.reason ?? ""} onAllow={() => { confirm?.resolve(true); setConfirm(null); }} onDeny={() => { confirm?.resolve(false); setConfirm(null); }} />
 
       <div className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2">
         {toasts.map(t => (
