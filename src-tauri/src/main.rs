@@ -250,6 +250,7 @@ mod qwen {
         .map_err(|e| e.to_string())
     }
 
+    #[allow(deprecated)]
     pub fn paste(app: &tauri::AppHandle) {
         let Some(wv) = app.get_webview("main") else { return };
         let _ = wv.with_webview(move |p| {
@@ -269,6 +270,7 @@ mod qwen {
                     chat.run_javascript(&js, None::<&webkit2gtk::gio::Cancellable>, |_| {});
                 }
             } else if let Some(text) = clipboard.wait_for_text() {
+                let text = text.to_string();
                 let js = format!("document.execCommand('insertText',false,{});", serde_json::to_string(&text).unwrap_or_default());
                 chat.run_javascript(&js, None::<&webkit2gtk::gio::Cancellable>, |_| {});
             }
