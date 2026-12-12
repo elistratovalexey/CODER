@@ -32,7 +32,7 @@ export default function MissionDrawer({ open, settings, onClose, onToast, onLog,
   const [goal, setGoal] = useState("");
   const [steps, setSteps] = useState<MissionStep[]>([]);
   const [phase, setPhase] = useState<"idle" | "planning" | "running" | "paused" | "done" | "failed">("idle");
-  const [idx, setIdx] = useState(0);
+  const [_idx, setIdx] = useState(0);
   const [cps, setCps] = useState<Checkpoint[]>(loadCps);
   const stopRef = useRef(false);
   const pauseRef = useRef(false);
