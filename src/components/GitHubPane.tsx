@@ -261,7 +261,7 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
                 <button className="mini-btn" onClick={() => setSelected(null)}><X size={13} /></button>
               </div>
             </div>
-            <div className="flex-1 overflow-y-auto p-4 space-y-3">
+            <div className="shrink-0 border-b border-[var(--line)] p-4 space-y-2">
               <div className="flex gap-1.5 flex-wrap">
                 <span className={`badge ${statusMeta(selected).cls}`}>{statusMeta(selected).icon} {statusMeta(selected).label}</span>
                 <span className="chip-static font-mono">{selected.head_branch}</span>
@@ -281,6 +281,8 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
                   </div>
                 </div>
               )}
+              </div>
+            <div className="flex-1 overflow-y-auto p-4 space-y-3">
               {jobsLoading && <div className="flex items-center gap-2 text-[12px] text-[var(--muted)]"><Loader2 size={14} className="animate-spin" /> Загружаю шаги…</div>}
               {!jobsLoading && jobs.length === 0 && <div className="text-[12px] text-[var(--muted)]">Шаги недоступны (нужен токен или запуск ещё не начался).</div>}
               {jobs.map(j => (

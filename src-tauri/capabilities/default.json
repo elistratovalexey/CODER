@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "UniversalCoder permissions",
-  "windows": ["main", "qwenweb"],
+  "windows": ["main", "qwenweb", "qwenlogin"],
   "permissions": [
     "core:default",
     "dialog:default",

@@ -405,7 +405,7 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
         </section>
       </div>
 
-      <footer className="relative z-10 flex h-8 shrink-0 items-center gap-4 border-t border-[var(--line)] bg-[var(--surface)]/80 px-4 text-[10px] font-mono text-[var(--muted)]">
+      <footer className="relative z-0 flex h-8 shrink-0 items-center gap-4 border-t border-[var(--line)] bg-[var(--surface)]/80 px-4 text-[10px] font-mono text-[var(--muted)]">
         <span>cwd: {settings.cwd || "~"}</span>
         <span>model: {settings.customModel || settings.model}</span>
         <span>repo: {settings.repo}</span>

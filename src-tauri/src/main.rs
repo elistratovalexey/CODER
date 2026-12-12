@@ -492,6 +492,47 @@ fn run_capture(cmd: String, cwd: Option<String>, timeout_secs: Option<u64>) -> R
     Ok(Capture { code: status.code().unwrap_or(-1), output })
 }
 
+const LOGIN_BRIDGE: &str = r#"
+(function () {
+  if (window.__ucLogin) return;
+  window.__ucLogin = true;
+  const b = document.createElement("button");
+  b.textContent = "\u2714 \u0412\u0445\u043E\u0434 \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D \u2014 \u0432 \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u0435";
+  b.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:10px 16px;border-radius:10px;border:1px solid #3ddc84;background:#0b1020;color:#3ddc84;font:600 13px sans-serif;cursor:pointer;box-shadow:0 0 16px rgba(61,220,132,.5)";
+  b.onclick = () => {
+    try { window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "qwenweb://login-done", payload: null }); } catch (e) {}
+  };
+  document.documentElement.appendChild(b);
+})();
+"#;
+
+#[tauri::command]
+fn qwen_login_open(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("qwenlogin") {
+        let _ = w.show();
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
+    WebviewWindowBuilder::new(&app, "qwenlogin", WebviewUrl::External(url))
+        .title("Вход в Qwen через Google")
+        .inner_size(1020.0, 820.0)
+        .center()
+        .user_agent(UA)
+        .initialization_script(LOGIN_BRIDGE)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn qwen_login_close(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("qwenlogin") {
+        let _ = w.close();
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn write_temp_file_b64(name: String, data: String) -> Result<String, String> {
     use base64::Engine;
@@ -904,6 +945,8 @@ fn main() {
             qwen_web_close,
             qwen_web_cookies,
             qwen_web_set_visible,
+            qwen_login_open,
+            qwen_login_close,
             clipboard_read_fallback,
             run_capture,
             write_temp_file_b64,
