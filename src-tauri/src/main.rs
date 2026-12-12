@@ -419,6 +419,79 @@ fn qwen_web_cookies(app: tauri::AppHandle, header: String) -> Result<usize, Stri
     qwenwin::cookies(&app, header)
 }
 
+#[derive(serde::Serialize)]
+struct Capture {
+    code: i32,
+    output: String,
+}
+
+#[tauri::command]
+fn run_capture(cmd: String, cwd: Option<String>, timeout_secs: Option<u64>) -> Result<Capture, String> {
+    let dir = resolve_dir(cwd);
+    let mut c = if cfg!(windows) {
+        let mut c = Command::new("cmd");
+        c.args(["/C", &cmd]);
+        c
+    } else {
+        let mut c = Command::new("bash");
+        c.args(["-lc", &cmd]);
+        c
+    };
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        c.creation_flags(0x08000000);
+    }
+    c.current_dir(&dir).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().map_err(|e| e.to_string())?;
+    let (tx, rx) = std::sync::mpsc::channel::<(u8, String)>();
+    if let Some(out) = child.stdout.take() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = std::io::Read::read_to_string(&mut BufReader::new(out), &mut s);
+            let _ = tx.send((0, s));
+        });
+    } else {
+        let _ = tx.send((0, String::new()));
+    }
+    if let Some(err) = child.stderr.take() {
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut s = String::new();
+            let _ = std::io::Read::read_to_string(&mut BufReader::new(err), &mut s);
+            let _ = tx.send((1, s));
+        });
+    } else {
+        let _ = tx.send((1, String::new()));
+    }
+    drop(tx);
+    let limit = std::time::Duration::from_secs(timeout_secs.unwrap_or(600));
+    let start = std::time::Instant::now();
+    let mut so = String::new();
+    let mut se = String::new();
+    let mut got = 0;
+    while got < 2 {
+        let left = limit.checked_sub(start.elapsed()).unwrap_or(std::time::Duration::ZERO);
+        match rx.recv_timeout(left) {
+            Ok((k, t)) => {
+                if k == 0 { so.push_str(&t); } else { se.push_str(&t); }
+                got += 1;
+            }
+            Err(_) => break,
+        }
+    }
+    if got < 2 {
+        let _ = child.kill();
+    }
+    let status = child.wait().map_err(|e| e.to_string())?;
+    let mut output = format!("{}{}", so, se);
+    if output.len() > 20000 {
+        output = output[output.len() - 20000..].to_string();
+    }
+    Ok(Capture { code: status.code().unwrap_or(-1), output })
+}
+
 #[tauri::command]
 fn clipboard_read_fallback() -> Result<String, String> {
     #[cfg(target_os = "linux")]
@@ -816,6 +889,7 @@ fn main() {
             qwen_web_cookies,
             qwen_web_set_visible,
             clipboard_read_fallback,
+            run_capture,
             run_command,
             term_kill,
             open_external,

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, emit } from "@tauri-apps/api/event";
-import { Settings as SettingsIcon, RefreshCw, Download, X, CheckCircle2, AlertTriangle, XCircle, Info } from "lucide-react";
+import { Settings as SettingsIcon, RefreshCw, Download, X, CheckCircle2, AlertTriangle, XCircle, Info, Bot, CircleStop, Loader2 } from "lucide-react";
 import ChatPane from "./components/ChatPane";
 import TerminalPane from "./components/TerminalPane";
 import GitHubPane from "./components/GitHubPane";
@@ -31,6 +31,15 @@ export default function App() {
   const [commitOpen, setCommitOpen] = useState(false);
   const [contextOpen, setContextOpen] = useState(false);
   const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
+  const [apEnabled, setApEnabled] = useState(false);
+  const [apPhase, setApPhase] = useState("выключен");
+  const [apIter, setApIter] = useState(0);
+  const [apBusy, setApBusy] = useState(false);
+  const [chatNote, setChatNote] = useState<{ text: string; nonce: number } | null>(null);
+  const apBusyRef = useRef(false);
+  const apIterRef = useRef(0);
+  const handledRef = useRef<Set<number>>(new Set());
+  const stepRef = useRef<() => Promise<void>>(async () => {});
   const [splitX, setSplitX] = useState(46);
   const [splitY, setSplitY] = useState(52);
   const mainRef = useRef<HTMLDivElement>(null);
@@ -96,8 +105,12 @@ export default function App() {
     void invoke("qwen_web_set_visible", { visible: false }).catch(() => {});
   };
 
-  const gate = (cmd: string): Promise<boolean> => {
-    const reason = dangerReason(cmd);
+  const termLog = (text: string, stream: "stdout" | "stderr" = "stdout") => {
+    for (const line of text.split("\n")) void emit("term://out", { id: 0, stream, line });
+  };
+
+  const gate = (cmd: string, reasonOverride?: string): Promise<boolean> => {
+    const reason = reasonOverride ?? dangerReason(cmd);
     if (!reason) return Promise.resolve(true);
     return new Promise(resolve => setConfirm({ cmd, reason, resolve }));
   };
@@ -148,6 +161,83 @@ export default function App() {
     });
   };
 
+  stepRef.current = async () => {
+    if (apBusyRef.current) return;
+    apBusyRef.current = true;
+    setApBusy(true);
+    try {
+      const runs = await ghRuns(settings);
+      const latest = runs[0];
+      if (!latest) { setApPhase("нет запусков"); return; }
+      if (latest.status !== "completed") { setApPhase(`сборка #${latest.run_number} ещё идёт`); return; }
+      if (latest.conclusion === "success") {
+        setApPhase(apIterRef.current > 0 ? `зелёная сборка #${latest.run_number} после ${apIterRef.current} итераций` : `зелёная сборка #${latest.run_number}`);
+        if (apIterRef.current > 0) { toast("success", "Автопилот: CI зелёный"); setApEnabled(false); }
+        return;
+      }
+      if (handledRef.current.has(latest.id)) { setApPhase("жду новый коммит"); return; }
+      if (apIterRef.current >= settings.autopilotMax) { setApPhase("лимит итераций исчерпан"); toast("warn", "Автопилот остановлен: лимит итераций"); setApEnabled(false); return; }
+      handledRef.current.add(latest.id);
+      setApPhase(`логи ошибки #${latest.run_number}`);
+      const job = await ghFailedJob(settings, latest.id);
+      if (!job) { setApPhase("упавший job не найден"); return; }
+      const [logs, anns] = await Promise.all([
+        ghJobLogs(settings, job.id).catch(() => null),
+        ghAnnotations(settings, job.id).catch(() => [] as Annotation[])
+      ]);
+      const annText = anns.map(a => `${a.path}:${a.start_line} [${a.annotation_level}] ${a.message}`).join("\n");
+      const errorText = [annText, logs ? extractErrors(logs) : ""].filter(Boolean).join("\n\n").slice(0, 14000);
+      setApPhase("Qwen готовит исправление");
+      const reply = await qwenChat(settings, [
+        { role: "system", content: "Ты инженер CI. Отвечай по-русски. Выведи краткий список причин (до 5) и ОДИН полный самодостаточный bash-скрипт в блоке ```bash с set -e, который исправляет ошибки сборки и перепроверяет её. Скрипт выполняется в корне репозитория." },
+        { role: "user", content: `Сборка #${latest.run_number} упала на шаге «${job.step}».\n\nОШИБКИ:\n${errorText || "(логи недоступны)"}\n\nДай исправляющий bash-скрипт.` }
+      ]);
+      setChatNote({ text: `**Автопилот · итерация ${apIterRef.current + 1}**\n\n${reply}`, nonce: Date.now() });
+      const m = reply.match(/```bash\n([\s\S]*?)```/);
+      if (!m) { setApPhase("Qwen не вернул bash-блок"); toast("error", "Автопилот: нет скрипта"); return; }
+      const script = m[1];
+      if (settings.autopilotConfirm) {
+        const ok = await gate(script, "Автопилот: скрипт исправления от Qwen");
+        if (!ok) { setApPhase("остановлен пользователем"); setApEnabled(false); return; }
+      }
+      setApPhase("применяю исправление");
+      termLog(`$ autopilot fix (iteration ${apIterRef.current + 1})`);
+      const fix = await invoke<{ code: number; output: string }>("run_capture", { cmd: script, cwd: settings.cwd || null, timeoutSecs: 600 });
+      termLog(fix.output, fix.code === 0 ? "stdout" : "stderr");
+      if (fix.code !== 0) { setApPhase("скрипт исправления завершился с ошибкой"); toast("error", "Автопилот: скрипт упал"); return; }
+      if (settings.localCheck) {
+        setApPhase("локальная проверка npm run build");
+        const chk = await invoke<{ code: number; output: string }>("run_capture", { cmd: "npm run build", cwd: settings.cwd || null, timeoutSecs: 600 });
+        termLog(chk.output, chk.code === 0 ? "stdout" : "stderr");
+        if (chk.code !== 0) { setApPhase("локальная проверка не прошла"); toast("error", "Автопилот: локальная сборка упала"); return; }
+      }
+      setApPhase("коммит и пуш исправления");
+      const push = await invoke<{ code: number; output: string }>("run_capture", { cmd: `git add -A && git commit -m "fix: autopilot repair CI #${latest.run_number}" && git push`, cwd: settings.cwd || null, timeoutSecs: 300 });
+      termLog(push.output, push.code === 0 ? "stdout" : "stderr");
+      if (push.code !== 0) { setApPhase("пуш не удался"); toast("error", "Автопилот: пуш упал"); return; }
+      apIterRef.current += 1;
+      setApIter(apIterRef.current);
+      void emit("ci://refresh");
+      setApPhase("исправление в CI, жду результат");
+      toast("success", `Автопилот: итерация ${apIterRef.current} отправлена`);
+    } catch (e) {
+      setApPhase(`ошибка: ${String(e).slice(0, 80)}`);
+      toast("error", "Автопилот: сбой шага");
+    } finally {
+      apBusyRef.current = false;
+      setApBusy(false);
+    }
+  };
+
+  useEffect(() => {
+    if (!apEnabled) { setApPhase("выключен"); return; }
+    setApPhase("наблюдаю за CI");
+    const t = setInterval(() => void stepRef.current(), 20000);
+    void stepRef.current();
+    return () => clearInterval(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [apEnabled]);
+
   const patch = (p: Partial<Settings>) => setSettings(s => ({ ...s, ...p }));
   const save = () => { saveSettings(settings); toast("success", "Настройки сохранены"); setDrawer(false); };
 
@@ -184,6 +274,16 @@ export default function App() {
       </header>
 
       <ControlStrip settings={settings} onChange={patch} onToast={toast} onResetLayout={() => { setSplitX(46); setSplitY(52); }} />
+      {apEnabled && (
+        <div className="ap-strip">
+          <Bot size={14} className="text-[var(--magenta)]" />
+          <span className="ap-phase">{apPhase}</span>
+          <span className="chip-static font-mono">итерация {apIter}/{settings.autopilotMax}</span>
+          {apBusy && <Loader2 size={13} className="animate-spin text-[var(--cyan)]" />}
+          <div className="flex-1" />
+          <button className="mini-btn mini-btn-stop" onClick={() => { setApEnabled(false); setApPhase("выключен"); }}><CircleStop size={11} /> Стоп</button>
+        </div>
+      )}
 
       {update && (
         <div className="relative z-10 flex items-center gap-3 border-b border-[var(--amber)]/40 bg-gradient-to-r from-[var(--amber)]/15 via-[var(--magenta)]/10 to-[var(--blue)]/15 px-4 py-2">
@@ -200,7 +300,7 @@ export default function App() {
       <div ref={mainRef} className="relative z-10 flex min-h-0 flex-1">
         <section className="min-w-0 min-h-0 border-r border-[var(--line)] bg-[var(--surface)]/60" style={{ width: `${splitX}%` }}>
           {qwenMode === "api" ? (
-            <ChatPane settings={settings} density={settings.density} onRun={(c) => void runInTerminal(c)} onToast={toast} externalPrompt={externalPrompt} onOpenWeb={() => setQwenMode("web")} onApplyPatch={(p) => void applyPatch(p)} onOpenContext={() => setContextOpen(true)} contextFiles={contextFiles} onClearContext={() => setContextFiles([])} />
+            <ChatPane settings={settings} density={settings.density} onRun={(c) => void runInTerminal(c)} onToast={toast} externalPrompt={externalPrompt} onOpenWeb={() => setQwenMode("web")} onApplyPatch={(p) => void applyPatch(p)} onOpenContext={() => setContextOpen(true)} contextFiles={contextFiles} onClearContext={() => setContextFiles([])} note={chatNote} />
           ) : (
             <QwenWebPane onToast={toast} onBack={() => setQwenMode("api")} />
           )}
@@ -212,7 +312,7 @@ export default function App() {
           </div>
           <div className="splitter splitter-y" onPointerDown={startDrag("y")} />
           <div className="min-h-0 flex-1 bg-[var(--surface)]/60">
-            <GitHubPane settings={settings} onToast={toast} onDiagnose={(r) => void diagnose(r)} />
+            <GitHubPane settings={settings} onToast={toast} onDiagnose={(r) => void diagnose(r)} apEnabled={apEnabled} apIter={apIter} onToggleAp={() => setApEnabled(v => !v)} />
           </div>
         </section>
       </div>
@@ -227,7 +327,7 @@ export default function App() {
 
       <SettingsDrawer open={drawer} settings={settings} onChange={patch} onClose={() => setDrawer(false)} onSave={save} />
       <ContextDrawer open={contextOpen} cwd={settings.cwd} onClose={() => setContextOpen(false)} onToast={toast} onAdd={(p) => void addContext(p)} />
-      <CommitDialog open={commitOpen} cwd={settings.cwd} onClose={() => setCommitOpen(false)} onToast={toast} onDone={() => void emit("ci://refresh")} />
+      <CommitDialog open={commitOpen} cwd={settings.cwd} onClose={() => setCommitOpen(false)} onToast={toast} onDone={() => void emit("ci://refresh")} localCheck={settings.localCheck} onLog={termLog} />
       <ConfirmDialog cmd={confirm?.cmd ?? null} reason={confirm?.reason ?? ""} onAllow={() => { confirm?.resolve(true); setConfirm(null); }} onDeny={() => { confirm?.resolve(false); setConfirm(null); }} />
 
       <div className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2">

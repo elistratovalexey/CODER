@@ -4,6 +4,9 @@ export interface Settings {
   customEndpoint: string; customModel: string;
   glow: boolean; grain: boolean; aurora: number; hue: number;
   density: "comfortable" | "compact";
+  autopilotMax: number;
+  autopilotConfirm: boolean;
+  localCheck: boolean;
 }
 export const DEFAULTS: Settings = {
   apiKey: "",
@@ -20,7 +23,10 @@ export const DEFAULTS: Settings = {
   grain: true,
   aurora: 35,
   hue: 0,
-  density: "comfortable"
+  density: "comfortable",
+  autopilotMax: 2,
+  autopilotConfirm: true,
+  localCheck: true
 };
 export function loadSettings(): Settings {
   try {

@@ -9,11 +9,14 @@ interface Props {
   onClose: () => void;
   onToast: ToastFn;
   onDone: () => void;
+  localCheck: boolean;
+  onLog: (text: string, stream?: "stdout" | "stderr") => void;
 }
 
-export default function CommitDialog({ open, cwd, onClose, onToast, onDone }: Props) {
+export default function CommitDialog({ open, cwd, onClose, onToast, onDone, localCheck, onLog }: Props) {
   const [msg, setMsg] = useState("feat: update via UniversalCoder");
   const [addAll, setAddAll] = useState(true);
+  const [check, setCheck] = useState(localCheck);
   const [busy, setBusy] = useState(false);
   if (!open) return null;
 
@@ -21,6 +24,15 @@ export default function CommitDialog({ open, cwd, onClose, onToast, onDone }: Pr
     if (!msg.trim()) { onToast("warn", "Введите сообщение коммита"); return; }
     setBusy(true);
     try {
+      if (check) {
+        onLog("$ npm run build (pre-push check)");
+        const chk = await invoke<{ code: number; output: string }>("run_capture", { cmd: "npm run build", cwd: cwd || null, timeoutSecs: 600 });
+        onLog(chk.output, chk.code === 0 ? "stdout" : "stderr");
+        if (chk.code !== 0) {
+          onToast("error", "Локальная проверка не прошла — пуш отменён");
+          return;
+        }
+      }
       const res = await invoke<string>("git_commit_push", { message: msg, addAll, cwd: cwd || null });
       onToast("success", res);
       onDone();
@@ -46,6 +58,10 @@ export default function CommitDialog({ open, cwd, onClose, onToast, onDone }: Pr
           <label className="flex items-center gap-2 text-[12px] text-[var(--muted)] cursor-pointer">
             <input type="checkbox" className="file-check" checked={addAll} onChange={e => setAddAll(e.target.checked)} />
             включить все изменения (git add -A)
+          </label>
+          <label className="flex items-center gap-2 text-[12px] text-[var(--muted)] cursor-pointer">
+            <input type="checkbox" className="file-check" checked={check} onChange={e => setCheck(e.target.checked)} />
+            проверить локально (npm run build) перед пушем
           </label>
           <div className="text-[10px] font-mono text-[var(--muted)]">папка: {cwd || "~"} · вывод появится в терминале, CI обновится автоматически</div>
         </div>

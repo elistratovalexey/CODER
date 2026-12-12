@@ -16,6 +16,7 @@ interface Props {
   onOpenContext: () => void;
   contextFiles: ContextFile[];
   onClearContext: () => void;
+  note: { text: string; nonce: number } | null;
 }
 
 const WELCOME = `Привет! Я **UniversalCoder AI** — твой пульт разработки.
@@ -63,7 +64,7 @@ function inline(text: string) {
   });
 }
 
-export default function ChatPane({ settings, density, onRun, onToast, externalPrompt, onOpenWeb, onApplyPatch, onOpenContext, contextFiles, onClearContext }: Props) {
+export default function ChatPane({ settings, density, onRun, onToast, externalPrompt, onOpenWeb, onApplyPatch, onOpenContext, contextFiles, onClearContext, note }: Props) {
   const [messages, setMessages] = useState<ChatMsg[]>(loadChat);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -112,6 +113,11 @@ export default function ChatPane({ settings, density, onRun, onToast, externalPr
     if (externalPrompt) void send(externalPrompt.text);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [externalPrompt?.nonce]);
+
+  useEffect(() => {
+    if (note) setMessages(p => [...p, { role: "assistant", content: note.text }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [note?.nonce]);
 
   const clearChat = () => {
     const prev = messagesRef.current;

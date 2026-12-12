@@ -67,6 +67,18 @@ export default function SettingsDrawer({ open: isOpen, settings, onChange, onClo
             <span className="lbl">GitHub-токен (для «Запустить сборку» и снятия лимитов)</span>
             <input type="password" className="field font-mono" value={settings.ghToken} onChange={e => onChange({ ghToken: e.target.value })} placeholder="ghp_…" />
           </label>
+          <label className="block space-y-1">
+            <span className="lbl">Автопилот: максимум итераций исправления CI</span>
+            <input type="number" min={1} max={5} className="field" value={settings.autopilotMax} onChange={e => onChange({ autopilotMax: Math.min(5, Math.max(1, Number(e.target.value) || 1)) })} />
+          </label>
+          <label className="flex items-center gap-2 text-[12px] text-[var(--muted)] cursor-pointer">
+            <input type="checkbox" className="file-check" checked={settings.autopilotConfirm} onChange={e => onChange({ autopilotConfirm: e.target.checked })} />
+            Автопилот: подтверждать каждый скрипт исправления
+          </label>
+          <label className="flex items-center gap-2 text-[12px] text-[var(--muted)] cursor-pointer">
+            <input type="checkbox" className="file-check" checked={settings.localCheck} onChange={e => onChange({ localCheck: e.target.checked })} />
+            Локальная проверка npm run build перед пушем
+          </label>
           <div className="space-y-1">
             <span className="lbl">Рабочая папка терминала</span>
             <div className="flex gap-2">

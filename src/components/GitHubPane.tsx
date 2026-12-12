@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Github, RefreshCw, ExternalLink, Bug, CheckCircle2, XCircle, Clock, Loader2, Search, ArrowUpDown, Play, X } from "lucide-react";
+import { Github, RefreshCw, ExternalLink, Bug, CheckCircle2, XCircle, Clock, Loader2, Search, ArrowUpDown, Play, X, Rocket } from "lucide-react";
 import type { Settings } from "../lib/settings";
 import type { Run, Job, ToastFn } from "../lib/types";
 import { ghRuns, ghJobs, ghDispatch, relTime, fmtDur, RateLimitError } from "../lib/api";
@@ -10,6 +10,9 @@ interface Props {
   settings: Settings;
   onToast: ToastFn;
   onDiagnose: (run: Run) => void;
+  apEnabled: boolean;
+  apIter: number;
+  onToggleAp: () => void;
 }
 
 type StatusFilter = "all" | "success" | "failure" | "running";
@@ -37,7 +40,7 @@ function stepIcon(st: { status: string; conclusion: string | null }) {
   return <Clock size={12} className="text-[var(--muted)]" />;
 }
 
-export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
+export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, apIter, onToggleAp }: Props) {
   const [runs, setRuns] = useState<Run[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -120,6 +123,7 @@ export default function GitHubPane({ settings, onToast, onDiagnose }: Props) {
         <span className="flex items-center gap-2"><Github size={15} className="text-[var(--blue)]" /> GitHub Actions</span>
         <div className="flex items-center gap-1.5">
           <span className="text-[10px] font-mono text-[var(--muted)]">{synced && `обновлено ${synced}`}</span>
+          <button className={`mini-btn ${apEnabled ? "mini-btn-diag" : "mini-btn-run"}`} onClick={onToggleAp}><Rocket size={11} /> Автопилот{apEnabled ? ` · ${apIter}` : ""}</button>
           <button className="mini-btn mini-btn-run" onClick={() => void dispatch()}><Play size={11} /> Запустить сборку</button>
           <button className="mini-btn" onClick={manualRefresh}><RefreshCw size={11} className={loading ? "animate-spin" : ""} /></button>
         </div>
