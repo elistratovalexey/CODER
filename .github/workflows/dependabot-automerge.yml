@@ -27,18 +27,21 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.html_url }}
-        run: gh pr checks "$PR" --watch --fail-fast
+        run: |
+          gh pr checks "$PR" --watch --fail-fast
 
       - name: Merge when green
         if: steps.checks.outcome == 'success'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge "$PR" --squash --delete-branch
+        run: |
+          gh pr merge "$PR" --squash --delete-branch
 
       - name: Major update needs human
         if: steps.meta.outputs.update-type == 'version-update:semver-major'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR: ${{ github.event.pull_request.html_url }}
-        run: gh pr comment "$PR" --body "Major-обновление: авто-слияние отключено, нужен ручной ревью."
+        run: |
+          gh pr comment "$PR" --body "Major-обновление: авто-слияние отключено, нужен ручной ревью."
