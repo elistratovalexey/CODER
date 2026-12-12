@@ -20,10 +20,14 @@ const BRIDGE: &str = r#"
   window.__ucBridge = true;
   const send = (text) => {
     if (!text || !text.trim()) return;
-    try {
-      fetch("http://127.0.0.1:46321/uc-code", { method: "POST", body: text }).catch(() => {});
-    } catch (e) { /* ignore */ }
+    location.assign("https://chat.qwen.ai/__uc_code__#" + encodeURIComponent(text));
   };
+  document.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && (e.key === "v" || e.key === "V")) {
+      e.preventDefault();
+      location.assign("https://chat.qwen.ai/__uc_paste__");
+    }
+  }, true);
   const btn = document.createElement("button");
   btn.textContent = "\u25B6 \u0412 \u0442\u0435\u0440\u043C\u0438\u043D\u0430\u043B";
   btn.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:2147483647;display:none;padding:8px 14px;border-radius:10px;border:1px solid #3ddc84;background:#0b1020;color:#3ddc84;font:600 12px monospace;cursor:pointer;box-shadow:0 0 14px rgba(61,220,132,.45)";
@@ -246,6 +250,31 @@ mod qwen {
         .map_err(|e| e.to_string())
     }
 
+    pub fn paste(app: &tauri::AppHandle) {
+        let Some(wv) = app.get_webview("main") else { return };
+        let _ = wv.with_webview(move |p| {
+            let main_wv = p.inner();
+            let Some(overlay) = ensure_layout(&main_wv) else { return };
+            let Some(chat) = find_chat(&overlay) else { return };
+            let Some(display) = gtk::gdk::Display::default() else { return };
+            let clipboard = gtk::Clipboard::default(&display);
+            if let Some(pixbuf) = clipboard.wait_for_image() {
+                if let Ok(buf) = pixbuf.save_to_bufferv("png", &[]) {
+                    use base64::Engine;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&buf);
+                    let js = format!(
+                        "(function(){{var b=atob({});var a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);var f=new File([a],'screenshot.png',{{type:'image/png'}});var dt=new DataTransfer();dt.items.add(f);var t=document.activeElement||document.body;var e=new Event('paste',{{bubbles:true,cancelable:true}});Object.defineProperty(e,'clipboardData',{{value:dt}});t.dispatchEvent(e);var d=new Event('drop',{{bubbles:true,cancelable:true}});Object.defineProperty(d,'dataTransfer',{{value:dt}});t.dispatchEvent(d);}})();",
+                        serde_json::to_string(&b64).unwrap_or_default()
+                    );
+                    let _ = chat.eval(&js);
+                }
+            } else if let Some(text) = clipboard.wait_for_text() {
+                let js = format!("document.execCommand('insertText',false,{});", serde_json::to_string(&text).unwrap_or_default());
+                let _ = chat.eval(&js);
+            }
+        });
+    }
+
     pub fn reload(app: &tauri::AppHandle) -> Result<(), String> {
         let wv = app.get_webview("main").ok_or("main webview not found")?;
         wv.with_webview(move |p| {
@@ -387,6 +416,8 @@ mod qwenwin {
         }
         Ok(())
     }
+
+    pub fn paste(_app: &tauri::AppHandle) {}
 
     pub fn cookies(app: &tauri::AppHandle, header: String) -> Result<usize, String> {
         let _ = (app, header);
@@ -539,10 +570,35 @@ fn qwen_login_open(app: tauri::AppHandle) -> Result<(), String> {
                 }
                 return false;
             }
+            if u.path() == "/__uc_code__" {
+                if let Some(frag) = u.fragment() {
+                    let text = pct_decode(frag);
+                    if !text.trim().is_empty() {
+                        let _ = handle.emit("qwenweb://code", text);
+                    }
+                }
+                return false;
+            }
+            if u.path() == "/__uc_paste__" {
+                #[cfg(target_os = "linux")]
+                qwen::paste(&handle);
+                #[cfg(not(target_os = "linux"))]
+                qwenwin::paste(&handle);
+                return false;
+            }
             true
         })
         .build()
         .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn qwen_paste_clipboard(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    qwen::paste(&app);
+    #[cfg(not(target_os = "linux"))]
+    qwenwin::paste(&app);
     Ok(())
 }
 
@@ -776,6 +832,32 @@ fn start_bridge_server(app: tauri::AppHandle) {
     });
 }
 
+fn pct_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out: Vec<u8> = Vec::new();
+    let mut i = 0;
+    let hex = |c: u8| -> Option<u8> {
+        match c {
+            b'0'..=b'9' => Some(c - b'0'),
+            b'a'..=b'f' => Some(c - b'a' + 10),
+            b'A'..=b'F' => Some(c - b'A' + 10),
+            _ => None,
+        }
+    };
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex(b[i + 1]), hex(b[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 #[cfg(target_os = "linux")]
 fn find_header_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|w| w == b"\r\n\r\n").map(|p| p + 4)
@@ -985,6 +1067,7 @@ fn main() {
             qwen_web_set_visible,
             qwen_login_open,
             qwen_login_close,
+            qwen_paste_clipboard,
             clipboard_read_fallback,
             run_capture,
             write_temp_file_b64,

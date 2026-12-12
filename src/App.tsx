@@ -101,7 +101,7 @@ export default function App() {
       if (!dragRef.current) return;
       dragRef.current = null;
       document.body.style.cursor = "";
-      void invoke("qwen_web_set_visible", { visible: true }).catch(() => {});
+      void invoke("qwen_web_set_visible", { visible: !modalOpenRef.current }).catch(() => {});
     };
     const move = (e: PointerEvent) => {
       const d = dragRef.current; const box = mainRef.current;
@@ -126,6 +126,15 @@ export default function App() {
       window.removeEventListener("keydown", key);
     };
   }, []);
+
+  const modalOpenRef = useRef(false);
+  useEffect(() => {
+    const overlay = confirm !== null || commitOpen;
+    modalOpenRef.current = overlay;
+    if (qwenMode === "web") {
+      void invoke("qwen_web_set_visible", { visible: !overlay }).catch(() => {});
+    }
+  }, [confirm, commitOpen, qwenMode]);
 
   const startDrag = (axis: "x" | "y") => (e: React.PointerEvent) => {
     dragRef.current = { axis, start: axis === "x" ? e.clientX : e.clientY, base: axis === "x" ? splitX : splitY };

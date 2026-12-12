@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Globe, RefreshCw, ExternalLink, MessageSquare, LogIn, KeyRound, AlertTriangle } from "lucide-react";
+import { Globe, RefreshCw, ExternalLink, MessageSquare, LogIn, KeyRound, AlertTriangle, Image as ImageIcon } from "lucide-react";
 import type { ToastFn } from "../lib/types";
 
 interface Props {
@@ -82,6 +82,7 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
             <LogIn size={11} /> Войти через Google
           </button>
           <button className="mini-btn" onClick={onBack}><MessageSquare size={11} /> API-чат</button>
+          <button className="mini-btn" title="Вставить скриншот из буфера в чат (Ctrl+V тоже работает)" onClick={() => void invoke("qwen_paste_clipboard").catch(() => {})}><ImageIcon size={11} /></button>
           <button className="mini-btn" onClick={() => void invoke("qwen_web_reload").catch(() => {})}><RefreshCw size={11} /></button>
           <button className="mini-btn" title="Cookie-метод (резервный)" onClick={() => setShowCookie(v => !v)}><KeyRound size={11} /></button>
           <button className="mini-btn" onClick={() => void invoke("open_external", { url: "https://chat.qwen.ai/" })}><ExternalLink size={11} /></button>
