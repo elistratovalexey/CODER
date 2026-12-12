@@ -194,7 +194,7 @@ export default function MissionDrawer({ open, settings, onClose, onToast, onLog,
             <button className="btn flex-1" disabled={phase === "planning" || phase === "running"} onClick={() => void plan()}>
               {phase === "planning" ? <Loader2 size={14} className="animate-spin" /> : <Target size={14} />} Запланировать
             </button>
-            <button className="btn btn-primary flex-1" disabled={phase === "running" || steps.length === 0"} onClick={() => void start()}><Play size={14} /> Старт</button>
+            <button className="btn btn-primary flex-1" disabled={phase === "running" || steps.length === 0} onClick={() => void start()}><Play size={14} /> Старт</button>
             <button className="btn" disabled={phase !== "running" && phase !== "paused"} onClick={() => { pauseRef.current = !pauseRef.current; setPhase(pauseRef.current ? "paused" : "running"); }}>
               {phase === "paused" ? <Play size={14} /> : <Pause size={14} />}
             </button>
