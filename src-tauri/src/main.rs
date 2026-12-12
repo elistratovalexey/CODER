@@ -89,7 +89,7 @@ fn app_version() -> String {
 mod qwen {
     use gtk::prelude::*;
     use std::sync::atomic::Ordering;
-    use tauri::Manager;
+    use tauri::{Emitter, Manager};
     use webkit2gtk::{
         CookieManagerExt, SettingsExt, UserContentInjectedFrames, UserContentManager,
         UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContextExt, WebView, WebViewExt,
@@ -168,7 +168,7 @@ mod qwen {
                     let retries = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
                     let app_err = app.clone();
                     let r_err = retries.clone();
-                    c.connect_load_failed(move |view, _event, error| {
+                    c.connect_load_failed(move |view, _event, _uri, error| {
                         let msg = error.to_string();
                         let _ = app_err.emit("qwenweb://load-error", msg);
                         if r_err.load(Ordering::SeqCst) < 2 {
