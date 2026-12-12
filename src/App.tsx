@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { fetch as tFetch } from "@tauri-apps/plugin-http";
 import { listen, emit } from "@tauri-apps/api/event";
 import { Settings as SettingsIcon, RefreshCw, Download, X, CheckCircle2, AlertTriangle, XCircle, Info, Bot, CircleStop, Loader2 } from "lucide-react";
 import ChatPane from "./components/ChatPane";
@@ -238,6 +239,57 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apEnabled]);
 
+  const switchProject = (name: string) => {
+    if (!name) { patch({ activeProject: "" }); return; }
+    const pr = settings.projects.find(x => x.name === name);
+    if (!pr) return;
+    const next = { ...settings, cwd: pr.cwd, repo: pr.repo, activeProject: name };
+    setSettings(next);
+    saveSettings(next);
+    setContextFiles([]);
+    toast("info", `Проект: ${name}`);
+  };
+
+  const addProject = () => {
+    const name = settings.repo.split("/")[1] || "project";
+    if (settings.projects.some(x => x.name === name)) { toast("warn", "Проект уже сохранён"); return; }
+    const next = {
+      ...settings,
+      projects: [...settings.projects, { name, cwd: settings.cwd, repo: settings.repo }],
+      activeProject: name
+    };
+    setSettings(next);
+    saveSettings(next);
+    toast("success", `Проект ${name} сохранён`);
+  };
+
+  const toB64 = (buf: ArrayBuffer): string => {
+    const u = new Uint8Array(buf);
+    let bin = "";
+    for (let i = 0; i < u.length; i += 0x8000) {
+      bin += String.fromCharCode(...u.subarray(i, i + 0x8000));
+    }
+    return btoa(bin);
+  };
+
+  const installUpdate = async () => {
+    if (!deb) return;
+    try {
+      toast("info", "Скачиваю обновление…");
+      const buf = await (await tFetch(deb.browser_download_url)).arrayBuffer();
+      const path = await invoke<string>("write_temp_file_b64", { name: deb.name, data: toB64(buf) });
+      const cmd = `pkexec apt install -y "${path}"`;
+      const ok = await gate(cmd, "Установка обновления UniversalCoder");
+      if (!ok) return;
+      termLog("$ " + cmd);
+      const res = await invoke<{ code: number; output: string }>("run_capture", { cmd, cwd: null, timeoutSecs: 600 });
+      termLog(res.output, res.code === 0 ? "stdout" : "stderr");
+      toast(res.code === 0 ? "success" : "error", res.code === 0 ? "Обновление установлено — перезапустите приложение" : "Установка не удалась");
+    } catch (e) {
+      toast("error", `Обновление: ${String(e).slice(0, 120)}`);
+    }
+  };
+
   const patch = (p: Partial<Settings>) => setSettings(s => ({ ...s, ...p }));
   const save = () => { saveSettings(settings); toast("success", "Настройки сохранены"); setDrawer(false); };
 
@@ -265,6 +317,11 @@ export default function App() {
           <div className="text-[10px] font-mono text-[var(--muted)]">AI · Terminal · CI</div>
         </div>
         <span className="chip-static font-mono">v{version}</span>
+        <select className="field field-xs w-auto max-w-[170px]" value={settings.activeProject} onChange={e => switchProject(e.target.value)} title="Переключить проект">
+          <option value="">текущий проект</option>
+          {settings.projects.map(pr => <option key={pr.name} value={pr.name}>{pr.name}</option>)}
+        </select>
+        <button className="mini-btn" title="Сохранить текущие cwd+repo как проект" onClick={addProject}>+</button>
         <span className={`led ${settings.apiKey ? "led-ok" : "led-warn"}`} title={settings.apiKey ? "Qwen подключён" : "Qwen: нет ключа"} />
         <div className="flex-1" />
         <button className="btn" onClick={() => void checkUpdate(false)} disabled={checking}>
@@ -291,6 +348,7 @@ export default function App() {
           <span className="text-[12px]">Доступна <b className="font-mono">{update.tag_name}</b> — установка поверх текущей версии, данные сохраняются.</span>
           <div className="flex-1" />
           {deb && <button className="mini-btn mini-btn-run" onClick={() => void invoke("open_external", { url: deb.browser_download_url })}>.deb ({(deb.size / 1048576).toFixed(1)} MB)</button>}
+          {deb && navigator.platform.toLowerCase().includes("linux") && <button className="mini-btn mini-btn-run" onClick={() => void installUpdate()}>Установить</button>}
           {exe && <button className="mini-btn mini-btn-run" onClick={() => void invoke("open_external", { url: exe.browser_download_url })}>.exe ({(exe.size / 1048576).toFixed(1)} MB)</button>}
           <button className="mini-btn" onClick={() => void invoke("open_external", { url: update.html_url })}>Релиз</button>
           <button className="mini-btn" onClick={() => setUpdate(null)}><X size={12} /></button>

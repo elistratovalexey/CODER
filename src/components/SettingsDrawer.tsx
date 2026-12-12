@@ -80,6 +80,24 @@ export default function SettingsDrawer({ open: isOpen, settings, onChange, onClo
             Локальная проверка npm run build перед пушем
           </label>
           <div className="space-y-1">
+            <span className="lbl">Проекты (cwd + repo + история чата)</span>
+            {settings.projects.length === 0 && (
+              <div className="text-[11px] text-[var(--muted)]">Нет сохранённых проектов — добавьте кнопкой «+» в шапке.</div>
+            )}
+            {settings.projects.map(pr => (
+              <div key={pr.name} className="flex items-center gap-2">
+                <span className="flex-1 truncate font-mono text-[11px] text-[var(--text)]">{pr.name} · {pr.repo}</span>
+                <button
+                  className="mini-btn mini-btn-stop"
+                  onClick={() => onChange({
+                    projects: settings.projects.filter(x => x.name !== pr.name),
+                    activeProject: settings.activeProject === pr.name ? "" : settings.activeProject
+                  })}
+                ><X size={11} /></button>
+              </div>
+            ))}
+          </div>
+          <div className="space-y-1">
             <span className="lbl">Рабочая папка терминала</span>
             <div className="flex gap-2">
               <input className="field font-mono flex-1" value={settings.cwd} onChange={e => onChange({ cwd: e.target.value })} placeholder="/home/elistratov/Basa_project/CODER" />

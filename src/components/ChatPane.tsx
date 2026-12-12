@@ -29,11 +29,11 @@ git status
 \`\`\`
 Или спроси: «покажи последние коммиты». История чата сохраняется между запусками.`;
 
-const CHAT_KEY = "uc-chat-v1";
+const chatKey = (repo: string) => "uc-chat-v1:" + repo;
 
-function loadChat(): ChatMsg[] {
+function loadChat(key: string): ChatMsg[] {
   try {
-    const raw = localStorage.getItem(CHAT_KEY);
+    const raw = localStorage.getItem(key);
     if (raw) {
       const arr = JSON.parse(raw) as ChatMsg[];
       if (Array.isArray(arr) && arr.length) return arr;
@@ -65,15 +65,16 @@ function inline(text: string) {
 }
 
 export default function ChatPane({ settings, density, onRun, onToast, externalPrompt, onOpenWeb, onApplyPatch, onOpenContext, contextFiles, onClearContext, note }: Props) {
-  const [messages, setMessages] = useState<ChatMsg[]>(loadChat);
+  const [messages, setMessages] = useState<ChatMsg[]>(() => loadChat(chatKey(settings.repo)));
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef(messages);
   useEffect(() => { messagesRef.current = messages; }, [messages]);
   useEffect(() => {
-    try { localStorage.setItem(CHAT_KEY, JSON.stringify(messages.slice(-120))); } catch { /* ignore */ }
-  }, [messages]);
+    try { localStorage.setItem(chatKey(settings.repo), JSON.stringify(messages.slice(-120))); } catch { /* ignore */ }
+  }, [messages, settings.repo]);
+  useEffect(() => { setMessages(loadChat(chatKey(settings.repo))); }, [settings.repo]);
   useEffect(() => { scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" }); }, [messages, busy]);
 
   const send = async (text: string) => {

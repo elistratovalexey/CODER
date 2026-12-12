@@ -7,6 +7,8 @@ export interface Settings {
   autopilotMax: number;
   autopilotConfirm: boolean;
   localCheck: boolean;
+  projects: { name: string; cwd: string; repo: string }[];
+  activeProject: string;
 }
 export const DEFAULTS: Settings = {
   apiKey: "",
@@ -26,7 +28,9 @@ export const DEFAULTS: Settings = {
   density: "comfortable",
   autopilotMax: 2,
   autopilotConfirm: true,
-  localCheck: true
+  localCheck: true,
+  projects: [],
+  activeProject: ""
 };
 export function loadSettings(): Settings {
   try {

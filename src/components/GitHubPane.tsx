@@ -4,6 +4,7 @@ import type { Settings } from "../lib/settings";
 import type { Run, Job, ToastFn } from "../lib/types";
 import { ghRuns, ghJobs, ghDispatch, relTime, fmtDur, RateLimitError } from "../lib/api";
 import { invoke } from "@tauri-apps/api/core";
+import { isPermissionGranted, requestPermission, sendNotification } from "@tauri-apps/plugin-notification";
 import { listen } from "@tauri-apps/api/event";
 
 interface Props {
@@ -24,6 +25,19 @@ function loadView(): { q: string; filter: StatusFilter; desc: boolean } {
     if (raw) return { q: "", filter: "all", desc: true, ...JSON.parse(raw) };
   } catch { /* ignore */ }
   return { q: "", filter: "all", desc: true };
+}
+
+async function notifyCI(n: number, concl: string) {
+  try {
+    let ok = await isPermissionGranted();
+    if (!ok) ok = (await requestPermission()) === "granted";
+    if (ok) {
+      sendNotification({
+        title: `CI #${n}: ${concl === "success" ? "успех" : "ошибка"}`,
+        body: concl === "success" ? "Сборка зелёная" : "Сборка упала — откройте диагностику с Qwen"
+      });
+    }
+  } catch { /* notifications unavailable */ }
 }
 
 function statusMeta(r: Run) {
@@ -50,6 +64,7 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
   const [jobs, setJobs] = useState<Job[]>([]);
   const [jobsLoading, setJobsLoading] = useState(false);
   const [rateResetAt, setRateResetAt] = useState(0);
+  const prevConclusion = useRef<string | null>(null);
 
   useEffect(() => {
     try { localStorage.setItem(VIEW_KEY, JSON.stringify(view)); } catch { /* ignore */ }
@@ -64,6 +79,12 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
     try {
       const r = await ghRuns(settings);
       setRuns(r); setErr(null); setRateResetAt(0);
+      const concl = r[0]?.conclusion ?? null;
+      const prev = prevConclusion.current;
+      prevConclusion.current = concl;
+      if (prev !== null && concl !== prev && (concl === "success" || concl === "failure")) {
+        void notifyCI(r[0].run_number, concl);
+      }
       setSynced(new Date().toLocaleTimeString("ru-RU"));
       return true;
     } catch (e) {

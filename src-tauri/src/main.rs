@@ -493,6 +493,21 @@ fn run_capture(cmd: String, cwd: Option<String>, timeout_secs: Option<u64>) -> R
 }
 
 #[tauri::command]
+fn write_temp_file_b64(name: String, data: String) -> Result<String, String> {
+    use base64::Engine;
+    let safe: String = name
+        .chars()
+        .filter(|c| c.is_alphanumeric() || *c == '.' || *c == '_' || *c == '-')
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data.as_bytes())
+        .map_err(|e| e.to_string())?;
+    let path = std::env::temp_dir().join(format!("uc-update-{}", safe));
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path.to_string_lossy().to_string())
+}
+
+#[tauri::command]
 fn clipboard_read_fallback() -> Result<String, String> {
     #[cfg(target_os = "linux")]
     {
@@ -862,6 +877,7 @@ fn main() {
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_notification::init())
         .manage(Procs(Mutex::new(HashMap::new())))
         .setup(|app| {
             let handle = app.handle().clone();
@@ -890,6 +906,7 @@ fn main() {
             qwen_web_set_visible,
             clipboard_read_fallback,
             run_capture,
+            write_temp_file_b64,
             run_command,
             term_kill,
             open_external,
