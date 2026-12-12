@@ -160,7 +160,8 @@ mod qwen {
                         &[],
                         &[],
                     ));
-                    let c = WebView::builder().user_content_manager(&ucm).build();
+                    let ctx = main_wv.web_context().unwrap_or_else(|| webkit2gtk::WebContext::builder().build());
+                    let c = WebView::builder().user_content_manager(&ucm).web_context(&ctx).build();
                     c.set_widget_name(CHAT_NAME);
                     if let Some(st) = WebViewExt::settings(&c) {
                         st.set_user_agent(Some(super::UA));

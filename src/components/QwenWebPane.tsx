@@ -42,8 +42,12 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
     const unOk = listen("qwenweb://load-ok", () => setLoadError(null));
     const unLogin = listen("qwenweb://login-done", () => {
       void invoke("qwen_login_close").catch(() => {});
-      void invoke("qwen_web_reload").catch(() => {});
-      onToast("success", "Сессия Qwen сохранена в профиле приложения — повторный вход после переустановки не нужен");
+      window.setTimeout(() => {
+        const r = rect();
+        void invoke("qwen_web_close").catch(() => {})
+          .then(() => invoke("qwen_web_open", r).catch(() => {}))
+          .then(() => onToast("success", "Сессия Qwen подключена к встроенной панели и сохранена в профиле приложения"));
+      }, 600);
     });
     return () => {
       ro.disconnect();
