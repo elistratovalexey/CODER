@@ -2,6 +2,8 @@ import { X, KeyRound, Save, RotateCcw, FolderOpen } from "lucide-react";
 import { open } from "@tauri-apps/plugin-dialog";
 import type { Settings } from "../lib/settings";
 import { DEFAULTS, TOKEN_PLAN_BASE } from "../lib/settings";
+import RepoPicker from "./RepoPicker";
+import type { ToastFn } from "../lib/types";
 
 interface Props {
   open: boolean;
@@ -9,9 +11,10 @@ interface Props {
   onChange: (patch: Partial<Settings>) => void;
   onClose: () => void;
   onSave: () => void;
+  onToast: ToastFn;
 }
 
-export default function SettingsDrawer({ open: isOpen, settings, onChange, onClose, onSave }: Props) {
+export default function SettingsDrawer({ open: isOpen, settings, onChange, onClose, onSave, onToast }: Props) {
   const pickDir = async () => {
     const dir = await open({ directory: true, multiple: false, title: "Рабочая папка терминала" });
     if (typeof dir === "string") onChange({ cwd: dir });
@@ -59,10 +62,10 @@ export default function SettingsDrawer({ open: isOpen, settings, onChange, onClo
             <span className="lbl">Своя модель (переопределяет список)</span>
             <input className="field font-mono" value={settings.customModel} onChange={e => onChange({ customModel: e.target.value })} placeholder="auto / qwen4-max / qwen2.5-coder:7b" />
           </label>
-          <label className="block space-y-1">
+          <div className="space-y-1">
             <span className="lbl">Репозиторий GitHub</span>
-            <input className="field font-mono" value={settings.repo} onChange={e => onChange({ repo: e.target.value })} placeholder="owner/repo" />
-          </label>
+            <RepoPicker value={settings.repo} onChange={(r) => onChange({ repo: r })} hasToken={!!settings.ghToken} onToast={onToast} />
+          </div>
           <label className="block space-y-1">
             <span className="lbl">GitHub-токен (для «Запустить сборку» и снятия лимитов)</span>
             <input type="password" className="field font-mono" value={settings.ghToken} onChange={e => onChange({ ghToken: e.target.value })} placeholder="ghp_…" />

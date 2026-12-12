@@ -158,3 +158,24 @@ export function fmtDur(a: string | null, b: string | null): string {
   const s = Math.max(0, Math.floor((new Date(b).getTime() - new Date(a).getTime()) / 1000));
   return s < 60 ? `${s} с` : `${Math.floor(s / 60)} м ${s % 60} с`;
 }
+
+export interface RepoInfo { full_name: string; private: boolean; description: string | null; updated_at: string; stargazers_count: number; }
+
+export async function ghMyRepos(s: Settings): Promise<RepoInfo[]> {
+  const out: RepoInfo[] = [];
+  if (s.ghToken) {
+    for (let page = 1; page <= 3; page++) {
+      const d = await ghGet<RepoInfo[]>(s, "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator&page=" + page);
+      out.push(...d);
+      if (d.length < 100) break;
+    }
+    return out;
+  }
+  const owner = s.repo.split("/")[0] || "elistratovalexey";
+  for (let page = 1; page <= 2; page++) {
+    const d = await ghGet<RepoInfo[]>(s, "https://api.github.com/users/" + owner + "/repos?per_page=100&sort=updated&page=" + page);
+    out.push(...d);
+    if (d.length < 100) break;
+  }
+  return out;
+}

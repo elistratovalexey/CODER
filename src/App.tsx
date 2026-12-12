@@ -413,7 +413,7 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
         <span>poll: {settings.pollSec}s</span>
       </footer>
 
-      <SettingsDrawer open={drawer} settings={settings} onChange={patch} onClose={() => setDrawer(false)} onSave={save} />
+      <SettingsDrawer open={drawer} settings={settings} onChange={patch} onClose={() => setDrawer(false)} onSave={save} onToast={toast} />
       <ContextDrawer open={contextOpen} cwd={settings.cwd} onClose={() => setContextOpen(false)} onToast={toast} onAdd={(p) => void addContext(p)} />
       <CommitDialog open={commitOpen} cwd={settings.cwd} onClose={() => setCommitOpen(false)} onToast={toast} onDone={() => void emit("ci://refresh")} localCheck={settings.localCheck} onLog={termLog} />
       <ConfirmDialog cmd={confirm?.cmd ?? null} reason={confirm?.reason ?? ""} onAllow={() => { confirm?.resolve(true); setConfirm(null); }} onDeny={() => { confirm?.resolve(false); setConfirm(null); }} />
