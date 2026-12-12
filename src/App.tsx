@@ -319,8 +319,27 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
     }
   };
 
-  const patch = (p: Partial<Settings>) => setSettings(s => ({ ...s, ...p }));
-  const save = () => { saveSettings(settings); toast("success", "Настройки сохранены"); setDrawer(false); };
+  const saveTimer = useRef<number | null>(null);
+  const [savedAt, setSavedAt] = useState<string>("");
+
+  const persist = (next: Settings) => {
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      saveSettings(next);
+      setSavedAt(new Date().toLocaleTimeString("ru-RU"));
+    }, 400);
+  };
+
+  useEffect(() => () => {
+    if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
+  }, []);
+
+  const patch = (p: Partial<Settings>) => {
+    const next = { ...settings, ...p };
+    setSettings(next);
+    persist(next);
+  };
+  const save = () => { saveSettings(settings); setSavedAt(new Date().toLocaleTimeString("ru-RU")); toast("success", "Настройки сохранены"); setDrawer(false); };
 
   const deb = update?.assets.find(a => a.name.endsWith(".deb"));
   const exe = update?.assets.find(a => a.name.endsWith(".exe"));
@@ -410,6 +429,7 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
         <span>model: {settings.customModel || settings.model}</span>
         <span>repo: {settings.repo}</span>
         <span className="flex-1" />
+        <span>автосохран: {savedAt || "ожидание изменений"}</span>
         <span>poll: {settings.pollSec}s</span>
       </footer>
 
