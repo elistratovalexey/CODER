@@ -130,8 +130,30 @@ mod qwen {
     }
 
     fn place(fixed: &gtk::Fixed, chat: &WebView, x: f64, y: f64, w: f64, h: f64) {
+        let wi = w.max(1.0) as i32;
+        let hi = h.max(1.0) as i32;
+        let (cw, ch) = chat.size_request();
+        if cw != wi || ch != hi {
+            chat.set_size_request(wi, hi);
+        }
         fixed.move_(chat, x.max(0.0) as i32, y.max(0.0) as i32);
-        chat.set_size_request(w.max(1.0) as i32, h.max(1.0) as i32);
+    }
+
+    pub fn set_visible(app: &tauri::AppHandle, visible: bool) {
+        if let Some(wv) = app.get_webview("main") {
+            let _ = wv.with_webview(move |p| {
+                let main_wv = p.inner();
+                if let Some(fixed) = ensure_layout(&main_wv) {
+                    if let Some(chat) = find_chat(&fixed) {
+                        if visible {
+                            chat.show();
+                        } else {
+                            chat.hide();
+                        }
+                    }
+                }
+            });
+        }
     }
 
     pub fn open(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
@@ -184,7 +206,10 @@ mod qwen {
         if let Some(wv) = app.get_webview("main") {
             let _ = wv.with_webview(move |p| {
                 let main_wv = p.inner();
-                main_wv.set_size_request(w.max(1), h.max(1));
+                let (cw, ch) = main_wv.size_request();
+                if cw != w.max(1) || ch != h.max(1) {
+                    main_wv.set_size_request(w.max(1), h.max(1));
+                }
             });
         }
     }
@@ -327,6 +352,16 @@ mod qwenwin {
         Ok(())
     }
 
+    pub fn set_visible(app: &tauri::AppHandle, visible: bool) {
+        if let Some(ov) = app.get_webview_window("qwenweb") {
+            if visible {
+                let _ = ov.show();
+            } else {
+                let _ = ov.hide();
+            }
+        }
+    }
+
     pub fn close(app: &tauri::AppHandle) -> Result<(), String> {
         if let Some(ov) = app.get_webview_window("qwenweb") {
             let _ = ov.close();
@@ -364,6 +399,15 @@ fn qwen_web_close(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn qwen_web_cookies(app: tauri::AppHandle, header: String) -> Result<usize, String> {
     qwenwin::cookies(&app, header)
+}
+
+#[tauri::command]
+fn qwen_web_set_visible(app: tauri::AppHandle, visible: bool) -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    qwen::set_visible(&app, visible);
+    #[cfg(not(target_os = "linux"))]
+    qwenwin::set_visible(&app, visible);
+    Ok(())
 }
 
 /* ================= Терминал и прочее ================= */
@@ -584,6 +628,7 @@ fn main() {
             qwen_web_reload,
             qwen_web_close,
             qwen_web_cookies,
+            qwen_web_set_visible,
             run_command,
             term_kill,
             open_external

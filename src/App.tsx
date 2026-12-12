@@ -52,22 +52,40 @@ export default function App() {
   useEffect(() => { if (update && cmpVersion(update.tag_name, version) <= 0) setUpdate(null); }, [version, update]);
 
   useEffect(() => {
+    const endDrag = () => {
+      if (!dragRef.current) return;
+      dragRef.current = null;
+      document.body.style.cursor = "";
+      void invoke("qwen_web_set_visible", { visible: true }).catch(() => {});
+    };
     const move = (e: PointerEvent) => {
       const d = dragRef.current; const box = mainRef.current;
       if (!d || !box) return;
+      if (e.buttons === 0) { endDrag(); return; }
       const r = box.getBoundingClientRect();
+      if (r.width < 10 || r.height < 10) return;
       if (d.axis === "x") setSplitX(Math.min(72, Math.max(28, d.base + ((e.clientX - d.start) / r.width) * 100)));
       else setSplitY(Math.min(78, Math.max(24, d.base + ((e.clientY - d.start) / r.height) * 100)));
     };
-    const up = () => { dragRef.current = null; document.body.style.cursor = ""; };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") endDrag(); };
     window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", up);
-    return () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); };
+    window.addEventListener("pointerup", endDrag);
+    window.addEventListener("pointercancel", endDrag);
+    window.addEventListener("blur", endDrag);
+    window.addEventListener("keydown", key);
+    return () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", endDrag);
+      window.removeEventListener("pointercancel", endDrag);
+      window.removeEventListener("blur", endDrag);
+      window.removeEventListener("keydown", key);
+    };
   }, []);
 
   const startDrag = (axis: "x" | "y") => (e: React.PointerEvent) => {
     dragRef.current = { axis, start: axis === "x" ? e.clientX : e.clientY, base: axis === "x" ? splitX : splitY };
     document.body.style.cursor = axis === "x" ? "col-resize" : "row-resize";
+    void invoke("qwen_web_set_visible", { visible: false }).catch(() => {});
   };
 
   const runInTerminal = (cmd: string) => {

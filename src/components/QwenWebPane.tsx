@@ -11,6 +11,7 @@ interface Props {
 
 export default function QwenWebPane({ onToast, onBack }: Props) {
   const boxRef = useRef<HTMLDivElement>(null);
+  const lastRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const [cookie, setCookie] = useState("");
   const [applying, setApplying] = useState(false);
 
@@ -23,9 +24,15 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
     };
     const sync = () => {
       const r = rect();
-      if (r.w > 40 && r.h > 40) void invoke("qwen_web_bounds", r).catch(() => {});
+      if (r.w <= 40 || r.h <= 40) return;
+      const l = lastRef.current;
+      if (l && Math.abs(l.x - r.x) < 0.5 && Math.abs(l.y - r.y) < 0.5 && Math.abs(l.w - r.w) < 0.5 && Math.abs(l.h - r.h) < 0.5) return;
+      lastRef.current = r;
+      void invoke("qwen_web_bounds", r).catch(() => {});
     };
-    invoke("qwen_web_open", rect()).catch(e => onToast("error", `Не удалось открыть chat.qwen.ai: ${e}`));
+    const initial = rect();
+    lastRef.current = initial;
+    invoke("qwen_web_open", initial).catch(e => onToast("error", `Не удалось открыть chat.qwen.ai: ${e}`));
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     const un = listen("win://sync", sync);
