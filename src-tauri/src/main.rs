@@ -339,7 +339,7 @@ mod qwenwin {
     pub fn open(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
         if app.get_webview_window("qwenweb").is_none() {
             let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
-            WebviewWindowBuilder::new(app, "qwenweb", PageContent::External(url.to_string()))
+            WebviewWindowBuilder::new(app, "qwenweb", WebviewUrl::External(url))
                 .decorations(false)
                 .skip_taskbar(true)
                 .always_on_top(true)
@@ -520,7 +520,7 @@ fn qwen_login_open(app: tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(&app, "qwenlogin", PageContent::External(url.to_string()))
+    WebviewWindowBuilder::new(&app, "qwenlogin", WebviewUrl::External(url))
         .title("Вход в Qwen через Google")
         .inner_size(1020.0, 820.0)
         .center()
