@@ -64,7 +64,7 @@ export default function SettingsDrawer({ open: isOpen, settings, onChange, onClo
           </label>
           <div className="space-y-1">
             <span className="lbl">Репозиторий GitHub</span>
-            <RepoPicker value={settings.repo} onChange={(r) => onChange({ repo: r })} hasToken={!!settings.ghToken} onToast={onToast} />
+            <RepoPicker value={settings.repo} onChange={(r) => onChange({ repo: r })} token={settings.ghToken} hasToken={!!settings.ghToken} onToast={onToast} />
           </div>
           <label className="block space-y-1">
             <span className="lbl">GitHub-токен (для «Запустить сборку» и снятия лимитов)</span>

@@ -1,5 +1,5 @@
 import { fetch as tFetch } from "@tauri-apps/plugin-http";
-import { effectiveBase, effectiveModel, type Settings } from "./settings";
+import { DEFAULTS, effectiveBase, effectiveModel, type Settings } from "./settings";
 import type { ChatMsg, Run, Release, Job } from "./types";
 
 export class RateLimitError extends Error {
@@ -161,9 +161,10 @@ export function fmtDur(a: string | null, b: string | null): string {
 
 export interface RepoInfo { full_name: string; private: boolean; description: string | null; updated_at: string; stargazers_count: number; }
 
-export async function ghMyRepos(s: Settings): Promise<RepoInfo[]> {
+export async function ghMyRepos(token: string, repo: string): Promise<RepoInfo[]> {
+  const s: Settings = { ...DEFAULTS, ghToken: token, repo };
   const out: RepoInfo[] = [];
-  if (s.ghToken) {
+  if (token) {
     for (let page = 1; page <= 3; page++) {
       const d = await ghGet<RepoInfo[]>(s, "https://api.github.com/user/repos?per_page=100&sort=updated&affiliation=owner,collaborator&page=" + page);
       out.push(...d);
@@ -171,7 +172,7 @@ export async function ghMyRepos(s: Settings): Promise<RepoInfo[]> {
     }
     return out;
   }
-  const owner = s.repo.split("/")[0] || "elistratovalexey";
+  const owner = repo.split("/")[0] || "elistratovalexey";
   for (let page = 1; page <= 2; page++) {
     const d = await ghGet<RepoInfo[]>(s, "https://api.github.com/users/" + owner + "/repos?per_page=100&sort=updated&page=" + page);
     out.push(...d);
