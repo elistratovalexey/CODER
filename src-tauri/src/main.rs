@@ -506,7 +506,7 @@ const LOGIN_BRIDGE: &str = r#"
   b.textContent = "\u2714 \u0412\u0445\u043E\u0434 \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043D \u2014 \u0432 \u043F\u0440\u0438\u043B\u043E\u0436\u0435\u043D\u0438\u0435";
   b.style.cssText = "position:fixed;right:16px;bottom:16px;z-index:2147483647;padding:10px 16px;border-radius:10px;border:1px solid #3ddc84;background:#0b1020;color:#3ddc84;font:600 13px sans-serif;cursor:pointer;box-shadow:0 0 16px rgba(61,220,132,.5)";
   b.onclick = () => {
-    try { window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "qwenweb://login-done", payload: null }); } catch (e) {}
+    location.assign("https://chat.qwen.ai/__uc_login_done__");
   };
   document.documentElement.appendChild(b);
 })();
@@ -520,12 +520,26 @@ fn qwen_login_open(app: tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
+    let handle = app.clone();
     WebviewWindowBuilder::new(&app, "qwenlogin", WebviewUrl::External(url))
         .title("Вход в Qwen через Google")
         .inner_size(1020.0, 820.0)
         .center()
         .user_agent(UA)
         .initialization_script(LOGIN_BRIDGE)
+        .on_navigation(move |u| {
+            if u.path() == "/__uc_login_done__" {
+                let _ = handle.emit("qwenweb://login-done", ());
+                if let Some(w) = handle.get_webview_window("qwenlogin") {
+                    let _ = w.close();
+                }
+                if let Some(m) = handle.get_webview_window("main") {
+                    let _ = m.set_focus();
+                }
+                return false;
+            }
+            true
+        })
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
