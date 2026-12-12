@@ -88,6 +88,7 @@ fn app_version() -> String {
 #[cfg(target_os = "linux")]
 mod qwen {
     use gtk::prelude::*;
+    use std::sync::atomic::Ordering;
     use tauri::Manager;
     use webkit2gtk::{
         CookieManagerExt, SettingsExt, UserContentInjectedFrames, UserContentManager,
@@ -145,9 +146,11 @@ mod qwen {
         wv.with_webview(move |p| {
             let main_wv = p.inner();
             let Some(overlay) = ensure_layout(&main_wv) else { return };
+            let mut created = false;
             let chat = match find_chat(&overlay) {
                 Some(c) => c,
                 None => {
+                    created = true;
                     let ucm = UserContentManager::new();
                     ucm.add_script(&UserScript::new(
                         super::BRIDGE,
@@ -162,13 +165,38 @@ mod qwen {
                         st.set_user_agent(Some(super::UA));
                         st.set_enable_developer_extras(true);
                     }
-                    c.load_uri("https://chat.qwen.ai/");
+                    let retries = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+                    let app_err = app.clone();
+                    let r_err = retries.clone();
+                    c.connect_load_failed(move |view, _event, error| {
+                        let msg = error.to_string();
+                        let _ = app_err.emit("qwenweb://load-error", msg);
+                        if r_err.load(Ordering::SeqCst) < 2 {
+                            r_err.fetch_add(1, Ordering::SeqCst);
+                            let v = view.clone();
+                            gtk::glib::idle_add_local_once(move || {
+                                v.load_uri("https://chat.qwen.ai/");
+                            });
+                        }
+                        true
+                    });
+                    let app_ok = app.clone();
+                    let r_ok = retries.clone();
+                    c.connect_load_changed(move |_view, event| {
+                        if event == webkit2gtk::LoadEvent::Finished {
+                            r_ok.store(0, Ordering::SeqCst);
+                            let _ = app_ok.emit("qwenweb://load-ok", ());
+                        }
+                    });
                     overlay.add_overlay(&c);
                     c.show();
                     c
                 }
             };
             place(&overlay, &chat, x, y, w, h);
+            if created {
+                chat.load_uri("https://chat.qwen.ai/");
+            }
         })
         .map_err(|e| e.to_string())
     }
@@ -388,6 +416,33 @@ fn qwen_web_close(app: tauri::AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn qwen_web_cookies(app: tauri::AppHandle, header: String) -> Result<usize, String> {
     qwenwin::cookies(&app, header)
+}
+
+#[tauri::command]
+fn clipboard_read_fallback() -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        let candidates: [(&str, Vec<&str>); 3] = [
+            ("wl-paste", vec!["--no-newline"]),
+            ("xclip", vec!["-selection", "clipboard", "-o"]),
+            ("xsel", vec!["--clipboard", "--output"]),
+        ];
+        for (cmd, args) in candidates {
+            if let Ok(out) = Command::new(cmd).args(&args).output() {
+                if out.status.success() {
+                    let t = String::from_utf8_lossy(&out.stdout).to_string();
+                    if !t.is_empty() {
+                        return Ok(t);
+                    }
+                }
+            }
+        }
+        Err("Буфер обмена недоступен".into())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Err("Системный fallback буфера доступен только на Linux".into())
+    }
 }
 
 #[tauri::command]
@@ -759,6 +814,7 @@ fn main() {
             qwen_web_close,
             qwen_web_cookies,
             qwen_web_set_visible,
+            clipboard_read_fallback,
             run_command,
             term_kill,
             open_external,

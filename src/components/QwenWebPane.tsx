@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { Globe, RefreshCw, ExternalLink, MessageSquare, LogIn, KeyRound } from "lucide-react";
+import { Globe, RefreshCw, ExternalLink, MessageSquare, LogIn, KeyRound, AlertTriangle } from "lucide-react";
 import type { ToastFn } from "../lib/types";
 
 interface Props {
@@ -14,6 +14,7 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
   const lastRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const [cookie, setCookie] = useState("");
   const [applying, setApplying] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   useEffect(() => {
     const el = boxRef.current;
@@ -36,9 +37,13 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
     const ro = new ResizeObserver(sync);
     ro.observe(el);
     const un = listen("win://sync", sync);
+    const unErr = listen<string>("qwenweb://load-error", e => setLoadError(e.payload));
+    const unOk = listen("qwenweb://load-ok", () => setLoadError(null));
     return () => {
       ro.disconnect();
       void un.then(f => f());
+      void unErr.then(f => f());
+      void unOk.then(f => f());
       void invoke("qwen_web_close").catch(() => {});
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -73,6 +78,13 @@ export default function QwenWebPane({ onToast, onBack }: Props) {
       <div ref={boxRef} className="flex-1 min-h-0 bg-[#0a0f1c]" />
 
       <div className="border-t border-[var(--line)] bg-[var(--surface)] px-3 py-2 space-y-1.5">
+        {loadError && (
+          <div className="flex items-center gap-2 rounded-lg border border-[var(--red)]/40 bg-[var(--red)]/10 px-2 py-1">
+            <AlertTriangle size={12} className="text-[var(--red)]" />
+            <span className="flex-1 text-[10px] font-mono text-[var(--red)]">Загрузка chat.qwen.ai прервана: {loadError}. Автоповтор выполнен; если лист пуст — нажмите «Повторить».</span>
+            <button className="mini-btn" onClick={() => void invoke("qwen_web_reload").catch(() => {})}><RefreshCw size={11} /> Повторить</button>
+          </div>
+        )}
         <div className="flex gap-2">
           <input
             className="field field-xs flex-1 font-mono"

@@ -113,8 +113,9 @@ export default function TerminalPane({ fontSize, cwd, pendingCmd, onToast, onCwd
   };
 
   const readClip = async (): Promise<string> => {
-    try { return (await readText()) ?? ""; } catch { /* fallback */ }
-    try { return await navigator.clipboard.readText(); } catch { return ""; }
+    try { const t = await readText(); if (t) return t; } catch { /* next */ }
+    try { const t = await navigator.clipboard.readText(); if (t) return t; } catch { /* next */ }
+    try { return await invoke<string>("clipboard_read_fallback"); } catch { return ""; }
   };
 
   const writeClip = async (text: string): Promise<boolean> => {
