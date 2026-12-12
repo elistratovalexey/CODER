@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { fetch as tFetch } from "@tauri-apps/plugin-http";
 import { listen, emit } from "@tauri-apps/api/event";
+import { fetch as tFetch } from "@tauri-apps/plugin-http";
 import { Settings as SettingsIcon, RefreshCw, Download, X, CheckCircle2, AlertTriangle, XCircle, Info, Bot, Square, Loader2 } from "lucide-react";
 import ChatPane from "./components/ChatPane";
 import TerminalPane from "./components/TerminalPane";
@@ -11,13 +11,25 @@ import ControlStrip from "./components/ControlStrip";
 import ConfirmDialog from "./components/ConfirmDialog";
 import CommitDialog from "./components/CommitDialog";
 import ContextDrawer from "./components/ContextDrawer";
-import { dangerReason } from "./lib/safety";
 import QwenWebPane from "./components/QwenWebPane";
+import { dangerReason } from "./lib/safety";
 import { loadSettings, saveSettings, type Settings } from "./lib/settings";
 import { ghLatestRelease, ghFailedJob, ghJobLogs, ghAnnotations, ghRuns, qwenChat, extractErrors, cmpVersion, type Annotation } from "./lib/api";
 import type { Release, Run, Toast, ToastKind, ToastAction, ContextFile } from "./lib/types";
 
+const NL = String.fromCharCode(10);
 const FENCE = String.fromCharCode(96, 96, 96);
+
+function extractBash(reply: string): string | null {
+  const tag = FENCE + "bash";
+  const start = reply.indexOf(tag);
+  if (start < 0) return null;
+  const bodyStart = reply.indexOf(NL, start);
+  if (bodyStart < 0) return null;
+  const end = reply.indexOf(FENCE, bodyStart);
+  if (end < 0) return null;
+  return reply.slice(bodyStart + 1, end);
+}
 
 export default function App() {
   const [settings, setSettings] = useState<Settings>(loadSettings);
@@ -39,14 +51,14 @@ export default function App() {
   const [apIter, setApIter] = useState(0);
   const [apBusy, setApBusy] = useState(false);
   const [chatNote, setChatNote] = useState<{ text: string; nonce: number } | null>(null);
-  const apBusyRef = useRef(false);
-  const apIterRef = useRef(0);
-  const handledRef = useRef<Set<number>>(new Set());
-  const stepRef = useRef<() => Promise<void>>(async () => {});
   const [splitX, setSplitX] = useState(46);
   const [splitY, setSplitY] = useState(52);
   const mainRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ axis: "x" | "y"; start: number; base: number } | null>(null);
+  const apBusyRef = useRef(false);
+  const apIterRef = useRef(0);
+  const handledRef = useRef<Set<number>>(new Set());
+  const stepRef = useRef<() => Promise<void>>(async () => {});
 
   const toast = (kind: ToastKind, text: string, action?: ToastAction) => {
     const id = Date.now() + Math.random();
@@ -54,7 +66,13 @@ export default function App() {
     setTimeout(() => setToasts(t => t.filter(x => x.id !== id)), action ? 7000 : 4200);
   };
 
-  useEffect(() => { invoke<string>("app_version").then(v => { setVersion(v); setVersionReady(true); }).catch(() => setVersionReady(true)); }, []);
+  const termLog = (text: string, stream: "stdout" | "stderr" = "stdout") => {
+    for (const line of text.split(NL)) void emit("term://out", { id: 0, stream, line });
+  };
+
+  useEffect(() => {
+    invoke<string>("app_version").then(v => { setVersion(v); setVersionReady(true); }).catch(() => setVersionReady(true));
+  }, []);
 
   const checkUpdate = async (silent: boolean) => {
     setChecking(true);
@@ -62,13 +80,13 @@ export default function App() {
       const rel = await ghLatestRelease(settings);
       if (cmpVersion(rel.tag_name, version) > 0) {
         setUpdate(rel);
-        if (!silent) toast("success", `Доступна версия ${rel.tag_name}`);
-      } else if (!silent) toast("info", `У вас актуальная версия v${version}`);
+        if (!silent) toast("success", "Доступна версия " + rel.tag_name);
+      } else if (!silent) toast("info", "У вас актуальная версия v" + version);
     } catch {
       if (!silent) toast("error", "Не удалось проверить обновления");
     } finally { setChecking(false); }
   };
-  useEffect(() => { if (versionReady) void checkUpdate(true); /* eslint-disable-next-line */ }, [versionReady]);
+  useEffect(() => { if (versionReady) void checkUpdate(true); }, [versionReady]);
   useEffect(() => { if (update && cmpVersion(update.tag_name, version) <= 0) setUpdate(null); }, [version, update]);
 
   useEffect(() => {
@@ -108,10 +126,6 @@ export default function App() {
     void invoke("qwen_web_set_visible", { visible: false }).catch(() => {});
   };
 
-  const termLog = (text: string, stream: "stdout" | "stderr" = "stdout") => {
-    for (const line of text.split("\n")) void emit("term://out", { id: 0, stream, line });
-  };
-
   const gate = (cmd: string, reasonOverride?: string): Promise<boolean> => {
     const reason = reasonOverride ?? dangerReason(cmd);
     if (!reason) return Promise.resolve(true);
@@ -129,7 +143,7 @@ export default function App() {
       const res = await invoke<string>("apply_patch", { patch, cwd: settings.cwd || null });
       toast("success", res);
     } catch (e) {
-      toast("error", `Патч не применён: ${String(e).slice(0, 160)}`);
+      toast("error", "Патч не применён: " + String(e).slice(0, 160));
     }
   };
 
@@ -137,7 +151,7 @@ export default function App() {
     try {
       const files = await invoke<ContextFile[]>("read_files", { paths, cwd: settings.cwd || null });
       setContextFiles(files);
-      toast("success", `В контексте: ${files.length} файлов`);
+      toast("success", "В контексте: " + files.length + " файлов");
     } catch (e) {
       toast("error", String(e));
     }
@@ -152,7 +166,6 @@ export default function App() {
       });
     });
     return () => { void un.then(f => f()); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const diagnose = async (run: Run) => {
@@ -164,21 +177,15 @@ export default function App() {
         ghJobLogs(settings, job.id).catch(() => null),
         ghAnnotations(settings, job.id).catch(() => [] as Annotation[])
       ]);
-      const annText = anns.map(a => a.path + ":" + a.start_line + "-" + a.end_line + " [" + a.annotation_level + "] " + (a.title ?? "") + ": " + a.message).join("
-");
+      const annText = anns.map(a => a.path + ":" + a.start_line + "-" + a.end_line + " [" + a.annotation_level + "] " + (a.title ?? "") + ": " + a.message).join(NL);
       const logText = logs ? extractErrors(logs) : "";
-      const errorText = [annText, logText].filter(Boolean).join("
-
-").slice(0, 14000);
-      const text =
-        "Сборка GitHub Actions #" + run.run_number + " («" + run.display_title + "») упала на шаге «" + job.step + "» (job: " + job.name + ").
+      const errorText = [annText, logText].filter(Boolean).join(NL + NL).slice(0, 14000);
+      const text = `Сборка GitHub Actions #${run.run_number} («${run.display_title}») упала на шаге «${job.step}» (job: ${job.name}).
 
 ТЕКСТ ОШИБОК ИЗ GITHUB:
-" +
-        (errorText || "(логи недоступны: добавь GitHub-токен в настройках и повтори)") +
-        "
+${errorText || "(логи недоступны: добавь GitHub-токен в настройках и повтори)"}
 
-Проанализируй причины и выведи ОДИН полный самодостаточный bash-скрипт в блоке " + FENCE + "bash, который исправляет все ошибки и перепроверяет сборку. Скрипт выполняется целиком в рабочей папке репозитория: начни с set -e, добавь проверки и команды исправления. Перед блоком — краткий список причин (до 5 пунктов).";
+Проанализируй причины и выведи ОДИН полный самодостаточный bash-скрипт в блоке ${FENCE}bash, который исправляет все ошибки и перепроверяет сборку. Скрипт выполняется целиком в рабочей папке репозитория: начни с set -e, добавь проверки и команды исправления. Перед блоком — краткий список причин (до 5 пунктов).`;
       setExternalPrompt({ text, nonce: Date.now() });
       toast("success", errorText ? "Логи GitHub переданы Qwen" : "Qwen запрошен без логов (нужен GH-токен)");
     } catch (e) {
@@ -194,39 +201,38 @@ export default function App() {
       const runs = await ghRuns(settings);
       const latest = runs[0];
       if (!latest) { setApPhase("нет запусков"); return; }
-      if (latest.status !== "completed") { setApPhase(`сборка #${latest.run_number} ещё идёт`); return; }
+      if (latest.status !== "completed") { setApPhase("сборка #" + latest.run_number + " ещё идёт"); return; }
       if (latest.conclusion === "success") {
-        setApPhase(apIterRef.current > 0 ? `зелёная сборка #${latest.run_number} после ${apIterRef.current} итераций` : `зелёная сборка #${latest.run_number}`);
+        setApPhase(apIterRef.current > 0 ? "зелёная сборка #" + latest.run_number + " после " + apIterRef.current + " итераций" : "зелёная сборка #" + latest.run_number);
         if (apIterRef.current > 0) { toast("success", "Автопилот: CI зелёный"); setApEnabled(false); }
         return;
       }
       if (handledRef.current.has(latest.id)) { setApPhase("жду новый коммит"); return; }
       if (apIterRef.current >= settings.autopilotMax) { setApPhase("лимит итераций исчерпан"); toast("warn", "Автопилот остановлен: лимит итераций"); setApEnabled(false); return; }
       handledRef.current.add(latest.id);
-      setApPhase(`логи ошибки #${latest.run_number}`);
+      setApPhase("логи ошибки #" + latest.run_number);
       const job = await ghFailedJob(settings, latest.id);
       if (!job) { setApPhase("упавший job не найден"); return; }
       const [logs, anns] = await Promise.all([
         ghJobLogs(settings, job.id).catch(() => null),
         ghAnnotations(settings, job.id).catch(() => [] as Annotation[])
       ]);
-      const annText = anns.map(a => `${a.path}:${a.start_line} [${a.annotation_level}] ${a.message}`).join("\n");
-      const errorText = [annText, logs ? extractErrors(logs) : ""].filter(Boolean).join("\n\n").slice(0, 14000);
+      const annText = anns.map(a => a.path + ":" + a.start_line + " [" + a.annotation_level + "] " + a.message).join(NL);
+      const errorText = [annText, logs ? extractErrors(logs) : ""].filter(Boolean).join(NL + NL).slice(0, 14000);
       setApPhase("Qwen готовит исправление");
       const reply = await qwenChat(settings, [
-        { role: "system", content: "Ты инженер CI. Отвечай по-русски. Выведи краткий список причин (до 5) и ОДИН полный самодостаточный bash-скрипт в блоке ```bash с set -e, который исправляет ошибки сборки и перепроверяет её. Скрипт выполняется в корне репозитория." },
-        { role: "user", content: `Сборка #${latest.run_number} упала на шаге «${job.step}».\n\nОШИБКИ:\n${errorText || "(логи недоступны)"}\n\nДай исправляющий bash-скрипт.` }
+        { role: "system", content: "Ты инженер CI. Отвечай по-русски. Выведи краткий список причин (до 5) и ОДИН полный самодостаточный bash-скрипт в блоке " + FENCE + "bash с set -e, который исправляет ошибки сборки и перепроверяет её. Скрипт выполняется в корне репозитория." },
+        { role: "user", content: "Сборка #" + latest.run_number + " упала на шаге «" + job.step + "»." + NL + NL + "ОШИБКИ:" + NL + (errorText || "(логи недоступны)") + NL + NL + "Дай исправляющий bash-скрипт." }
       ]);
-      setChatNote({ text: `**Автопилот · итерация ${apIterRef.current + 1}**\n\n${reply}`, nonce: Date.now() });
-      const m = reply.match(/```bash\n([\s\S]*?)```/);
-      if (!m) { setApPhase("Qwen не вернул bash-блок"); toast("error", "Автопилот: нет скрипта"); return; }
-      const script = m[1];
+      setChatNote({ text: "**Автопилот · итерация " + (apIterRef.current + 1) + "**" + NL + NL + reply, nonce: Date.now() });
+      const script = extractBash(reply);
+      if (!script) { setApPhase("Qwen не вернул bash-блок"); toast("error", "Автопилот: нет скрипта"); return; }
       if (settings.autopilotConfirm) {
         const ok = await gate(script, "Автопилот: скрипт исправления от Qwen");
         if (!ok) { setApPhase("остановлен пользователем"); setApEnabled(false); return; }
       }
       setApPhase("применяю исправление");
-      termLog(`$ autopilot fix (iteration ${apIterRef.current + 1})`);
+      termLog("$ autopilot fix (iteration " + (apIterRef.current + 1) + ")");
       const fix = await invoke<{ code: number; output: string }>("run_capture", { cmd: script, cwd: settings.cwd || null, timeoutSecs: 600 });
       termLog(fix.output, fix.code === 0 ? "stdout" : "stderr");
       if (fix.code !== 0) { setApPhase("скрипт исправления завершился с ошибкой"); toast("error", "Автопилот: скрипт упал"); return; }
@@ -237,16 +243,16 @@ export default function App() {
         if (chk.code !== 0) { setApPhase("локальная проверка не прошла"); toast("error", "Автопилот: локальная сборка упала"); return; }
       }
       setApPhase("коммит и пуш исправления");
-      const push = await invoke<{ code: number; output: string }>("run_capture", { cmd: `git add -A && git commit -m "fix: autopilot repair CI #${latest.run_number}" && git push`, cwd: settings.cwd || null, timeoutSecs: 300 });
+      const push = await invoke<{ code: number; output: string }>("run_capture", { cmd: "git add -A && git commit -m " + JSON.stringify("fix: autopilot repair CI #" + latest.run_number) + " && git push", cwd: settings.cwd || null, timeoutSecs: 300 });
       termLog(push.output, push.code === 0 ? "stdout" : "stderr");
       if (push.code !== 0) { setApPhase("пуш не удался"); toast("error", "Автопилот: пуш упал"); return; }
       apIterRef.current += 1;
       setApIter(apIterRef.current);
       void emit("ci://refresh");
       setApPhase("исправление в CI, жду результат");
-      toast("success", `Автопилот: итерация ${apIterRef.current} отправлена`);
+      toast("success", "Автопилот: итерация " + apIterRef.current + " отправлена");
     } catch (e) {
-      setApPhase(`ошибка: ${String(e).slice(0, 80)}`);
+      setApPhase("ошибка: " + String(e).slice(0, 80));
       toast("error", "Автопилот: сбой шага");
     } finally {
       apBusyRef.current = false;
@@ -260,7 +266,6 @@ export default function App() {
     const t = setInterval(() => void stepRef.current(), 20000);
     void stepRef.current();
     return () => clearInterval(t);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [apEnabled]);
 
   const switchProject = (name: string) => {
@@ -271,7 +276,7 @@ export default function App() {
     setSettings(next);
     saveSettings(next);
     setContextFiles([]);
-    toast("info", `Проект: ${name}`);
+    toast("info", "Проект: " + name);
   };
 
   const addProject = () => {
@@ -284,7 +289,7 @@ export default function App() {
     };
     setSettings(next);
     saveSettings(next);
-    toast("success", `Проект ${name} сохранён`);
+    toast("success", "Проект " + name + " сохранён");
   };
 
   const toB64 = (buf: ArrayBuffer): string => {
@@ -302,7 +307,7 @@ export default function App() {
       toast("info", "Скачиваю обновление…");
       const buf = await (await tFetch(deb.browser_download_url)).arrayBuffer();
       const path = await invoke<string>("write_temp_file_b64", { name: deb.name, data: toB64(buf) });
-      const cmd = `pkexec apt install -y "${path}"`;
+      const cmd = "pkexec apt install -y " + JSON.stringify(path);
       const ok = await gate(cmd, "Установка обновления UniversalCoder");
       if (!ok) return;
       termLog("$ " + cmd);
@@ -310,7 +315,7 @@ export default function App() {
       termLog(res.output, res.code === 0 ? "stdout" : "stderr");
       toast(res.code === 0 ? "success" : "error", res.code === 0 ? "Обновление установлено — перезапустите приложение" : "Установка не удалась");
     } catch (e) {
-      toast("error", `Обновление: ${String(e).slice(0, 120)}`);
+      toast("error", "Обновление: " + String(e).slice(0, 120));
     }
   };
 
@@ -355,6 +360,7 @@ export default function App() {
       </header>
 
       <ControlStrip settings={settings} onChange={patch} onToast={toast} onResetLayout={() => { setSplitX(46); setSplitY(52); }} />
+
       {apEnabled && (
         <div className="ap-strip">
           <Bot size={14} className="text-[var(--magenta)]" />
