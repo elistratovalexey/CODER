@@ -984,5 +984,3 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("error while running UniversalCoder");
 }
-use tauri::WebviewWindowBuilder;
-use tauri::PageContent;
