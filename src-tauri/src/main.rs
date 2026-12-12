@@ -87,8 +87,8 @@ fn app_version() -> String {
 /* ================= Linux: нативный WebKitWebView внутри панели ================= */
 #[cfg(target_os = "linux")]
 mod qwen {
-    use tauri::Manager;
     use gtk::prelude::*;
+    use tauri::Manager;
     use webkit2gtk::{
         CookieManagerExt, SettingsExt, UserContentInjectedFrames, UserContentManager,
         UserContentManagerExt, UserScript, UserScriptInjectionTime, WebContextExt, WebView, WebViewExt,
@@ -97,62 +97,46 @@ mod qwen {
     const MAIN_NAME: &str = "uc-main";
     const CHAT_NAME: &str = "uc-qwen";
 
-    fn ensure_layout(main_wv: &WebView) -> Option<gtk::Fixed> {
+    fn ensure_layout(main_wv: &WebView) -> Option<gtk::Overlay> {
         main_wv.set_widget_name(MAIN_NAME);
         let parent = main_wv.parent()?;
-        if let Ok(f) = parent.clone().downcast::<gtk::Fixed>() {
-            return Some(f);
+        if let Ok(ov) = parent.clone().downcast::<gtk::Overlay>() {
+            return Some(ov);
         }
         let cont = parent.downcast_ref::<gtk::Container>()?;
-        let fixed = gtk::Fixed::new();
-        let w = main_wv.allocated_width().max(1);
-        let h = main_wv.allocated_height().max(1);
-        main_wv.set_size_request(w, h);
+        let overlay = gtk::Overlay::new();
         cont.remove(main_wv);
-        fixed.put(main_wv, 0, 0);
-        cont.add(&fixed);
-        fixed.set_hexpand(true);
-        fixed.set_vexpand(true);
+        overlay.add(main_wv);
+        cont.add(&overlay);
+        overlay.set_hexpand(true);
+        overlay.set_vexpand(true);
         if let Some(bx) = parent.downcast_ref::<gtk::Box>() {
-            bx.set_child_packing(&fixed, true, true, 0, gtk::PackType::Start);
+            bx.set_child_packing(&overlay, true, true, 0, gtk::PackType::Start);
         }
-        fixed.show();
+        overlay.show();
         main_wv.show();
-        Some(fixed)
+        Some(overlay)
     }
 
-    fn find_chat(fixed: &gtk::Fixed) -> Option<WebView> {
-        fixed
-            .children()
+    fn find_chat(ov: &gtk::Overlay) -> Option<WebView> {
+        ov.children()
             .into_iter()
             .find(|w| w.widget_name().as_str() == CHAT_NAME)
             .and_then(|w| w.downcast::<WebView>().ok())
     }
 
-    fn place(fixed: &gtk::Fixed, chat: &WebView, x: f64, y: f64, w: f64, h: f64) {
+    fn place(_ov: &gtk::Overlay, chat: &WebView, x: f64, y: f64, w: f64, h: f64) {
+        chat.set_hexpand(false);
+        chat.set_vexpand(false);
+        chat.set_halign(gtk::Align::Start);
+        chat.set_valign(gtk::Align::Start);
+        chat.set_margin_start(x.max(0.0) as i32);
+        chat.set_margin_top(y.max(0.0) as i32);
         let wi = w.max(1.0) as i32;
         let hi = h.max(1.0) as i32;
         let (cw, ch) = chat.size_request();
         if cw != wi || ch != hi {
             chat.set_size_request(wi, hi);
-        }
-        fixed.move_(chat, x.max(0.0) as i32, y.max(0.0) as i32);
-    }
-
-    pub fn set_visible(app: &tauri::AppHandle, visible: bool) {
-        if let Some(wv) = app.get_webview("main") {
-            let _ = wv.with_webview(move |p| {
-                let main_wv = p.inner();
-                if let Some(fixed) = ensure_layout(&main_wv) {
-                    if let Some(chat) = find_chat(&fixed) {
-                        if visible {
-                            chat.show();
-                        } else {
-                            chat.hide();
-                        }
-                    }
-                }
-            });
         }
     }
 
@@ -160,8 +144,8 @@ mod qwen {
         let wv = app.get_webview("main").ok_or("main webview not found")?;
         wv.with_webview(move |p| {
             let main_wv = p.inner();
-            let Some(fixed) = ensure_layout(&main_wv) else { return };
-            let chat = match find_chat(&fixed) {
+            let Some(overlay) = ensure_layout(&main_wv) else { return };
+            let chat = match find_chat(&overlay) {
                 Some(c) => c,
                 None => {
                     let ucm = UserContentManager::new();
@@ -174,17 +158,17 @@ mod qwen {
                     ));
                     let c = WebView::builder().user_content_manager(&ucm).build();
                     c.set_widget_name(CHAT_NAME);
-                    if let Some(s) = WebViewExt::settings(&c) {
-                        s.set_user_agent(Some(super::UA));
-                        s.set_enable_developer_extras(true);
+                    if let Some(st) = WebViewExt::settings(&c) {
+                        st.set_user_agent(Some(super::UA));
+                        st.set_enable_developer_extras(true);
                     }
                     c.load_uri("https://chat.qwen.ai/");
-                    fixed.put(&c, 0, 0);
+                    overlay.add_overlay(&c);
                     c.show();
                     c
                 }
             };
-            place(&fixed, &chat, x, y, w, h);
+            place(&overlay, &chat, x, y, w, h);
         })
         .map_err(|e| e.to_string())
     }
@@ -193,22 +177,27 @@ mod qwen {
         let wv = app.get_webview("main").ok_or("main webview not found")?;
         wv.with_webview(move |p| {
             let main_wv = p.inner();
-            if let Some(fixed) = ensure_layout(&main_wv) {
-                if let Some(chat) = find_chat(&fixed) {
-                    place(&fixed, &chat, x, y, w, h);
+            if let Some(overlay) = ensure_layout(&main_wv) {
+                if let Some(chat) = find_chat(&overlay) {
+                    place(&overlay, &chat, x, y, w, h);
                 }
             }
         })
         .map_err(|e| e.to_string())
     }
 
-    pub fn resize_main(app: &tauri::AppHandle, w: i32, h: i32) {
+    pub fn set_visible(app: &tauri::AppHandle, visible: bool) {
         if let Some(wv) = app.get_webview("main") {
             let _ = wv.with_webview(move |p| {
                 let main_wv = p.inner();
-                let (cw, ch) = main_wv.size_request();
-                if cw != w.max(1) || ch != h.max(1) {
-                    main_wv.set_size_request(w.max(1), h.max(1));
+                if let Some(overlay) = ensure_layout(&main_wv) {
+                    if let Some(chat) = find_chat(&overlay) {
+                        if visible {
+                            chat.show();
+                        } else {
+                            chat.hide();
+                        }
+                    }
                 }
             });
         }
@@ -218,9 +207,9 @@ mod qwen {
         let wv = app.get_webview("main").ok_or("main webview not found")?;
         wv.with_webview(move |p| {
             let main_wv = p.inner();
-            if let Some(fixed) = ensure_layout(&main_wv) {
-                if let Some(chat) = find_chat(&fixed) {
-                    fixed.remove(&chat);
+            if let Some(overlay) = ensure_layout(&main_wv) {
+                if let Some(chat) = find_chat(&overlay) {
+                    overlay.remove(&chat);
                 }
             }
         })
@@ -231,8 +220,8 @@ mod qwen {
         let wv = app.get_webview("main").ok_or("main webview not found")?;
         wv.with_webview(move |p| {
             let main_wv = p.inner();
-            if let Some(fixed) = ensure_layout(&main_wv) {
-                if let Some(chat) = find_chat(&fixed) {
+            if let Some(overlay) = ensure_layout(&main_wv) {
+                if let Some(chat) = find_chat(&overlay) {
                     chat.reload();
                 }
             }
@@ -254,8 +243,8 @@ mod qwen {
         let wv = app.get_webview("main").ok_or("main webview not found")?;
         wv.with_webview(move |p| {
             let main_wv = p.inner();
-            let Some(fixed) = ensure_layout(&main_wv) else { return };
-            let Some(chat) = find_chat(&fixed) else { return };
+            let Some(overlay) = ensure_layout(&main_wv) else { return };
+            let Some(chat) = find_chat(&overlay) else { return };
             if let Some(ctx) = chat.web_context() {
                 if let Some(cm) = ctx.cookie_manager() {
                     for (name, value) in &pairs {
@@ -753,15 +742,6 @@ fn main() {
                 main.on_window_event(move |ev| match ev {
                     WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
                         let _ = handle.emit("win://sync", ());
-                        #[cfg(target_os = "linux")]
-                        if let WindowEvent::Resized(size) = ev {
-                            let scale = handle
-                                .get_webview_window("main")
-                                .and_then(|w| w.scale_factor().ok())
-                                .unwrap_or(1.0);
-                            let l = size.to_logical::<i32>(scale);
-                            qwen::resize_main(&handle, l.width, l.height);
-                        }
                     }
                     WindowEvent::CloseRequested { .. } | WindowEvent::Destroyed => {
                         let _ = handle.emit("win://close", ());
