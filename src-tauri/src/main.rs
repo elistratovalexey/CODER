@@ -257,7 +257,7 @@ mod qwen {
             let Some(overlay) = ensure_layout(&main_wv) else { return };
             let Some(chat) = find_chat(&overlay) else { return };
             let Some(display) = gtk::gdk::Display::default() else { return };
-            let clipboard = gtk::Clipboard::default(&display);
+            let Some(clipboard) = gtk::Clipboard::default(&display) else { return };
             if let Some(pixbuf) = clipboard.wait_for_image() {
                 if let Ok(buf) = pixbuf.save_to_bufferv("png", &[]) {
                     use base64::Engine;
@@ -266,11 +266,11 @@ mod qwen {
                         "(function(){{var b=atob({});var a=new Uint8Array(b.length);for(var i=0;i<b.length;i++)a[i]=b.charCodeAt(i);var f=new File([a],'screenshot.png',{{type:'image/png'}});var dt=new DataTransfer();dt.items.add(f);var t=document.activeElement||document.body;var e=new Event('paste',{{bubbles:true,cancelable:true}});Object.defineProperty(e,'clipboardData',{{value:dt}});t.dispatchEvent(e);var d=new Event('drop',{{bubbles:true,cancelable:true}});Object.defineProperty(d,'dataTransfer',{{value:dt}});t.dispatchEvent(d);}})();",
                         serde_json::to_string(&b64).unwrap_or_default()
                     );
-                    let _ = chat.eval(&js);
+                    chat.run_javascript(&js, None::<&webkit2gtk::gio::Cancellable>, |_| {});
                 }
             } else if let Some(text) = clipboard.wait_for_text() {
                 let js = format!("document.execCommand('insertText',false,{});", serde_json::to_string(&text).unwrap_or_default());
-                let _ = chat.eval(&js);
+                chat.run_javascript(&js, None::<&webkit2gtk::gio::Cancellable>, |_| {});
             }
         });
     }
