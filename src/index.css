@@ -332,3 +332,9 @@ select.field option { background: var(--surface); color: var(--text); }
 .diff-del { color: var(--red); background: rgba(255, 84, 112, 0.08); }
 .diff-hunk { color: var(--cyan); }
 .diff-file { color: var(--amber); font-weight: 700; }
+
+.modal-wide { width: min(860px, 94vw); }
+.errors-pre {
+  max-height: 56vh; color: var(--text); border-color: var(--line);
+  white-space: pre-wrap; word-break: break-word;
+}

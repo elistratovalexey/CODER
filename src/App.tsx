@@ -9,6 +9,7 @@ import GitHubPane from "./components/GitHubPane";
 import SettingsDrawer from "./components/SettingsDrawer";
 import ControlStrip from "./components/ControlStrip";
 import ConfirmDialog from "./components/ConfirmDialog";
+import ErrorsModal from "./components/ErrorsModal";
 import CommitDialog from "./components/CommitDialog";
 import ContextDrawer from "./components/ContextDrawer";
 import MissionDrawer from "./components/MissionDrawer";
@@ -18,7 +19,7 @@ import { detectTests } from "./lib/mission";
 import QwenWebPane from "./components/QwenWebPane";
 import { dangerReason } from "./lib/safety";
 import { loadSettings, saveSettings, type Settings } from "./lib/settings";
-import { ghLatestRelease, ghFailedJob, ghJobLogs, ghAnnotations, ghRuns, qwenChat, extractErrors, cmpVersion, type Annotation } from "./lib/api";
+import { ghLatestRelease, ghFailedJob, ghJobLogs, ghAnnotations, ghJobs, ghRuns, qwenChat, extractErrors, cmpVersion, type Annotation } from "./lib/api";
 import type { Release, Run, Toast, ToastKind, ToastAction, ContextFile } from "./lib/types";
 
 const NL = String.fromCharCode(10);
@@ -55,6 +56,8 @@ export default function App() {
   const [apIter, setApIter] = useState(0);
   const [apBusy, setApBusy] = useState(false);
   const [chatNote, setChatNote] = useState<{ text: string; nonce: number } | null>(null);
+  const [errors, setErrors] = useState<{ title: string; text: string } | null>(null);
+  const [errorsLoading, setErrorsLoading] = useState(false);
   const [missionOpen, setMissionOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [diffPatch, setDiffPatch] = useState<string | null>(null);
@@ -129,7 +132,7 @@ export default function App() {
 
   const modalOpenRef = useRef(false);
   useEffect(() => {
-    const overlay = confirm !== null || commitOpen;
+    const overlay = confirm !== null || commitOpen || errors !== null;
     modalOpenRef.current = overlay;
     if (qwenMode === "web") {
       void invoke("qwen_web_set_visible", { visible: !overlay }).catch(() => {});
@@ -307,6 +310,39 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
     return () => clearInterval(t);
   }, [apEnabled]);
 
+  const collectErrors = async (run: Run) => {
+    setErrorsLoading(true);
+    setErrors({ title: "Запуск #" + run.run_number, text: "" });
+    try {
+      const jobs = await ghJobs(settings, run.id);
+      const failed = jobs.filter(j => j.conclusion === "failure");
+      const target = failed.length > 0 ? failed : jobs.slice(0, 3);
+      const parts: string[] = ["# Запуск #" + run.run_number + " — " + (run.display_title || run.name), ""];
+      for (const j of target) {
+        parts.push("## " + j.name + " (" + (j.conclusion ?? j.status) + ")");
+        const anns = await ghAnnotations(settings, j.id).catch(() => [] as Annotation[]);
+        if (anns.length > 0) {
+          parts.push("### Аннотации");
+          parts.push(anns.map(a => a.path + ":" + a.start_line + "-" + a.end_line + " [" + a.annotation_level + "] " + (a.title ?? "") + ": " + a.message).join(NL));
+        }
+        const log = await ghJobLogs(settings, j.id).catch(() => null);
+        if (log) {
+          parts.push("### Лог (вырезка ошибок)");
+          parts.push(extractErrors(log));
+        } else {
+          parts.push("### Лог недоступен (нужен GH-токен)");
+        }
+        parts.push("");
+      }
+      if (target.length === 0) parts.push("Job не найдены.");
+      setErrors({ title: "Запуск #" + run.run_number, text: parts.join(NL).slice(0, 60000) });
+      toast("success", "Ошибки собраны: " + target.length + " job");
+    } catch (e) {
+      setErrors({ title: "Запуск #" + run.run_number, text: "Не удалось собрать ошибки: " + String(e) });
+      toast("error", "Сбор ошибок не удался");
+    } finally { setErrorsLoading(false); }
+  };
+
   const switchProject = (name: string) => {
     if (!name) { patch({ activeProject: "" }); return; }
     const pr = settings.projects.find(x => x.name === name);
@@ -458,7 +494,7 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
           </div>
           <div className="splitter splitter-y" onPointerDown={startDrag("y")} />
           <div className="min-h-0 flex-1 bg-[var(--surface)]/60">
-            <GitHubPane settings={settings} onToast={toast} onDiagnose={(r) => void diagnose(r)} apEnabled={apEnabled} apIter={apIter} onToggleAp={() => setApEnabled(v => !v)} />
+            <GitHubPane settings={settings} onToast={toast} onDiagnose={(r) => void diagnose(r)} apEnabled={apEnabled} apIter={apIter} onToggleAp={() => setApEnabled(v => !v)} onCollectErrors={(r) => void collectErrors(r)} />
           </div>
         </section>
       </div>
@@ -493,6 +529,7 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
         ] as PaletteAction[]}
       />
       <ConfirmDialog cmd={confirm?.cmd ?? null} reason={confirm?.reason ?? ""} onAllow={() => { confirm?.resolve(true); setConfirm(null); }} onDeny={() => { confirm?.resolve(false); setConfirm(null); }} />
+      <ErrorsModal open={errors !== null} title={errors?.title ?? ""} text={errors?.text ?? ""} loading={errorsLoading} onClose={() => setErrors(null)} onToast={toast} />
 
       <div className="pointer-events-none fixed bottom-10 right-4 z-50 flex w-80 flex-col gap-2">
         {toasts.map(t => (

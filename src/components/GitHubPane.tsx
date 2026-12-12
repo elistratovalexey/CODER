@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Github, RefreshCw, ExternalLink, Bug, CheckCircle2, XCircle, Clock, Loader2, Search, ArrowUpDown, Play, X, Rocket } from "lucide-react";
+import { Github, RefreshCw, ExternalLink, Bug, CheckCircle2, XCircle, Clock, Loader2, Search, ArrowUpDown, Play, X, Rocket, FileWarning } from "lucide-react";
 import type { Settings } from "../lib/settings";
 import type { Run, Job, ToastFn } from "../lib/types";
 import { ghRuns, ghJobs, ghDispatch, relTime, RateLimitError } from "../lib/api";
@@ -14,6 +14,7 @@ interface Props {
   apEnabled: boolean;
   apIter: number;
   onToggleAp: () => void;
+  onCollectErrors: (run: Run) => void;
 }
 
 type StatusFilter = "all" | "success" | "failure" | "running";
@@ -62,7 +63,7 @@ function stepIcon(st: { status: string; conclusion: string | null }) {
   return <Clock size={12} className="text-[var(--muted)]" />;
 }
 
-export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, apIter, onToggleAp }: Props) {
+export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, apIter, onToggleAp, onCollectErrors }: Props) {
   const [runs, setRuns] = useState<Run[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState<string | null>(null);
@@ -304,6 +305,7 @@ export default function GitHubPane({ settings, onToast, onDiagnose, apEnabled, a
               ))}
             </div>
             <div className="flex gap-2 border-t border-[var(--line)] p-4">
+              <button className="btn flex-1" onClick={() => onCollectErrors(selected)}><FileWarning size={14} /> Собрать ошибки</button>
               <button className="btn flex-1" onClick={() => void invoke("open_external", { url: selected.html_url })}><ExternalLink size={14} /> В браузере</button>
               {selected.conclusion === "failure" && (
                 <button className="btn btn-primary flex-1" onClick={() => { onDiagnose(selected); setSelected(null); }}><Bug size={14} /> Диагностика</button>
