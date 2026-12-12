@@ -142,6 +142,7 @@ mod qwen {
     }
 
     pub fn open(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
+        let app_owned = app.clone();
         let wv = app.get_webview("main").ok_or("main webview not found")?;
         wv.with_webview(move |p| {
             let main_wv = p.inner();
@@ -166,7 +167,7 @@ mod qwen {
                         st.set_enable_developer_extras(true);
                     }
                     let retries = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-                    let app_err = app.clone();
+                    let app_err = app_owned.clone();
                     let r_err = retries.clone();
                     c.connect_load_failed(move |view, _event, _uri, error| {
                         let msg = error.to_string();
@@ -180,7 +181,7 @@ mod qwen {
                         }
                         true
                     });
-                    let app_ok = app.clone();
+                    let app_ok = app_owned.clone();
                     let r_ok = retries.clone();
                     c.connect_load_changed(move |_view, event| {
                         if event == webkit2gtk::LoadEvent::Finished {
