@@ -110,11 +110,6 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
 
-      - name: Sync cargo lock with npm minors
-        run: |
-          cd src-tauri
-          cargo update -p tauri -p tauri-plugin-dialog -p tauri-plugin-http -p tauri-plugin-clipboard-manager -p tauri-plugin-notification
-
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
         with:
@@ -125,6 +120,38 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential curl wget file libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: Align npm tauri minors with cargo lock
+        run: |
+          node -e '
+            const fs = require("fs");
+            const Q = String.fromCharCode(34);
+            const lock = fs.readFileSync("src-tauri/Cargo.lock", "utf8");
+            const ver = (name) => {
+              const i = lock.indexOf("name = " + Q + name + Q);
+              if (i < 0) return null;
+              const j = lock.indexOf("version = " + Q, i);
+              if (j < 0) return null;
+              const k = lock.indexOf(Q, j + 11);
+              return lock.slice(j + 11, k);
+            };
+            const map = {
+              "@tauri-apps/api": "tauri",
+              "@tauri-apps/plugin-dialog": "tauri-plugin-dialog",
+              "@tauri-apps/plugin-http": "tauri-plugin-http",
+              "@tauri-apps/plugin-clipboard-manager": "tauri-plugin-clipboard-manager",
+              "@tauri-apps/plugin-notification": "tauri-plugin-notification"
+            };
+            const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+            for (const [npm, crate] of Object.entries(map)) {
+              const v = ver(crate);
+              if (!v) continue;
+              const p = v.split(".");
+              pkg.dependencies[npm] = "~" + p[0] + "." + p[1] + ".0";
+            }
+            fs.writeFileSync("package.json", JSON.stringify(pkg, null, 2));
+            console.log("aligned npm tauri minors with cargo lock");
+          '
 
       - run: npm install
 
