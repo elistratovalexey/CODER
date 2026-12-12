@@ -185,7 +185,7 @@ export default function App() {
 ТЕКСТ ОШИБОК ИЗ GITHUB:
 ${errorText || "(логи недоступны: добавь GitHub-токен в настройках и повтори)"}
 
-Проанализируй причины и выведи ОДИН полный самодостаточный bash-скрипт в блоке ${FENCE}bash, который исправляет все ошибки и перепроверяет сборку. Скрипт выполняется целиком в рабочей папке репозитория: начни с set -e, добавь проверки и команды исправления. Перед блоком — краткий список причин (до 5 пунктов).`;
+Проанализируй причины и выведи ОДИН полный самодостаточный bash-скрипт в блоке ${FENCE}bash, который исправляет все ошибки и перепроверяет сборку. Скрипт выполняется целиком в рабочей папке репозитория: начни с set -e, добавь проверки и команды исправления. В конце скрипта ОБЯЗАТЕЛЬНО строки коммита и запуска сборки/релиза: git add -A; git commit -m 'fix: repair CI errors'; git push origin HEAD:main; затем запуск релиза: если command -v gh существует — gh workflow run release.yml --ref main, иначе выведи комментарий что push в main уже триггерит Release UniversalCoder. Перед блоком — краткий список причин (до 5 пунктов).`;
       setExternalPrompt({ text, nonce: Date.now() });
       toast("success", errorText ? "Логи GitHub переданы Qwen" : "Qwen запрошен без логов (нужен GH-токен)");
     } catch (e) {
@@ -221,7 +221,7 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
       const errorText = [annText, logs ? extractErrors(logs) : ""].filter(Boolean).join(NL + NL).slice(0, 14000);
       setApPhase("Qwen готовит исправление");
       const reply = await qwenChat(settings, [
-        { role: "system", content: "Ты инженер CI. Отвечай по-русски. Выведи краткий список причин (до 5) и ОДИН полный самодостаточный bash-скрипт в блоке " + FENCE + "bash с set -e, который исправляет ошибки сборки и перепроверяет её. Скрипт выполняется в корне репозитория." },
+        { role: "system", content: "Ты инженер CI. Отвечай по-русски. Выведи краткий список причин (до 5) и ОДИН полный самодостаточный bash-скрипт в блоке " + FENCE + "bash с set -e, который исправляет ошибки сборки и перепроверяет её. Скрипт выполняется в корне репозитория. В конце скрипта ОБЯЗАТЕЛЬНО: git add -A; git commit -m 'fix: repair CI'; git push origin HEAD:main; и запуск релиза через gh workflow run release.yml --ref main если gh доступен (иначе комментарий что push триггерит Release UniversalCoder)." },
         { role: "user", content: "Сборка #" + latest.run_number + " упала на шаге «" + job.step + "»." + NL + NL + "ОШИБКИ:" + NL + (errorText || "(логи недоступны)") + NL + NL + "Дай исправляющий bash-скрипт." }
       ]);
       setChatNote({ text: "**Автопилот · итерация " + (apIterRef.current + 1) + "**" + NL + NL + reply, nonce: Date.now() });
@@ -243,7 +243,7 @@ ${errorText || "(логи недоступны: добавь GitHub-токен �
         if (chk.code !== 0) { setApPhase("локальная проверка не прошла"); toast("error", "Автопилот: локальная сборка упала"); return; }
       }
       setApPhase("коммит и пуш исправления");
-      const push = await invoke<{ code: number; output: string }>("run_capture", { cmd: "git add -A && git commit -m " + JSON.stringify("fix: autopilot repair CI #" + latest.run_number) + " && git push", cwd: settings.cwd || null, timeoutSecs: 300 });
+      const push = await invoke<{ code: number; output: string }>("run_capture", { cmd: "git add -A && (git commit -m " + JSON.stringify("fix: autopilot repair CI #" + latest.run_number) + " || true) && git push origin HEAD:main", cwd: settings.cwd || null, timeoutSecs: 300 });
       termLog(push.output, push.code === 0 ? "stdout" : "stderr");
       if (push.code !== 0) { setApPhase("пуш не удался"); toast("error", "Автопилот: пуш упал"); return; }
       apIterRef.current += 1;
