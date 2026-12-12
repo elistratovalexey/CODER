@@ -5,7 +5,7 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Mutex;
-use tauri::{Emitter, Manager, State, WindowEvent};
+use tauri::{Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
 struct Procs(Mutex<HashMap<u32, std::process::Child>>);
 static NEXT_ID: AtomicU32 = AtomicU32::new(1);
@@ -339,7 +339,7 @@ mod qwenwin {
     pub fn open(app: &tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> Result<(), String> {
         if app.get_webview_window("qwenweb").is_none() {
             let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
-            WebviewWindowBuilder::new(app, "qwenweb", WebviewUrl::External(url))
+            WebviewWindowBuilder::new(app, "qwenweb", PageContent::External(url.to_string()))
                 .decorations(false)
                 .skip_taskbar(true)
                 .always_on_top(true)
@@ -426,7 +426,13 @@ struct Capture {
 }
 
 #[tauri::command]
-fn run_capture(cmd: String, cwd: Option<String>, timeout_secs: Option<u64>) -> Result<Capture, String> {
+async fn run_capture(cmd: String, cwd: Option<String>, timeout_secs: Option<u64>) -> Result<Capture, String> {
+    tauri::async_runtime::spawn_blocking(move || run_capture_blocking(cmd, cwd, timeout_secs))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn run_capture_blocking(cmd: String, cwd: Option<String>, timeout_secs: Option<u64>) -> Result<Capture, String> {
     let dir = resolve_dir(cwd);
     let mut c = if cfg!(windows) {
         let mut c = Command::new("cmd");
@@ -514,7 +520,7 @@ fn qwen_login_open(app: tauri::AppHandle) -> Result<(), String> {
         return Ok(());
     }
     let url = "https://chat.qwen.ai/".parse::<tauri::Url>().map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(&app, "qwenlogin", WebviewUrl::External(url))
+    WebviewWindowBuilder::new(&app, "qwenlogin", PageContent::External(url.to_string()))
         .title("Вход в Qwen через Google")
         .inner_size(1020.0, 820.0)
         .center()
@@ -798,7 +804,13 @@ struct ContextFile {
 }
 
 #[tauri::command]
-fn apply_patch(app: tauri::AppHandle, cwd: Option<String>, patch: String) -> Result<String, String> {
+async fn apply_patch(app: tauri::AppHandle, cwd: Option<String>, patch: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || apply_patch_blocking(app, cwd, patch))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn apply_patch_blocking(app: tauri::AppHandle, cwd: Option<String>, patch: String) -> Result<String, String> {
     let dir = resolve_dir(cwd);
     let id = NEXT_ID.fetch_add(1, Ordering::SeqCst);
     let tmp = std::env::temp_dir().join(format!("uc-patch-{}-{}.diff", std::process::id(), id));
@@ -832,7 +844,18 @@ fn apply_patch(app: tauri::AppHandle, cwd: Option<String>, patch: String) -> Res
 }
 
 #[tauri::command]
-fn git_commit_push(
+async fn git_commit_push(
+    app: tauri::AppHandle,
+    cwd: Option<String>,
+    message: String,
+    add_all: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_commit_push_blocking(app, cwd, message, add_all))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn git_commit_push_blocking(
     app: tauri::AppHandle,
     cwd: Option<String>,
     message: String,
@@ -961,3 +984,5 @@ fn main() {
         .run(tauri::generate_context!())
         .expect("error while running UniversalCoder");
 }
+use tauri::WebviewWindowBuilder;
+use tauri::PageContent;
